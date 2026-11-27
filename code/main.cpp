@@ -1,4 +1,5 @@
 #include "warehouse_system.h"
+#include "console_menu.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -20,6 +21,7 @@ int main() {
 #endif
 
     WarehouseSystem system;
-    system.runMenu();
+    ConsoleMenu menu(system);
+    menu.runMenu();
     return 0;
 }

@@ -1,0 +1,132 @@
+#include "console_menu.h"
+#include "warehouse_system.h"
+#include <iostream>
+
+namespace {
+const char* const kLine = "==================================================";
+const char* const kThinLine = "--------------------------------------------------";
+
+}
+
+void ConsoleMenu::printMenu() const {
+    std::cout << "\033[2J\033[H";
+    std::cout << kLine << "\n";
+    std::cout << "        ИНФОРМАЦИОННАЯ СИСТЕМА СКЛАДА\n";
+    std::cout << " " << system_.warehouseTitle() << "\n";
+    std::cout << kLine << "\n";
+    system_.printStatusBar();
+    std::cout << kThinLine << "\n";
+
+    const std::size_t expected = system_.expectedCount();
+    const std::size_t waiting = system_.waitingCount();
+    const std::size_t picking = system_.orderCount(true);
+    const std::size_t ready = system_.orderCount(false);
+    const int unread = system_.countUnreadNotifications();
+
+    std::cout << " 1. Показать структуру склада\n";
+    std::cout << " 2. Подготовка и приёмка товара";
+    if (expected > 0) std::cout << "   (ожидается поставок: " << expected << ")";
+    std::cout << "\n 3. Размещение товара";
+    if (waiting > 0) std::cout << "   (ждут размещения: " << waiting << ")";
+    std::cout << "\n 4. Создание и комплектация заказа";
+    if (picking > 0) std::cout << "   (не собрано заказов: " << picking << ")";
+    std::cout << "\n 5. Инвентаризация";
+    std::cout << "\n 6. Отгрузка товара";
+    if (ready > 0) std::cout << "   (готово заказов: " << ready << ")";
+    std::cout << "\n 7. Показать уведомления";
+    if (unread > 0) std::cout << "   (новых: " << unread << ")";
+    std::cout << "\n 8. Выход\n";
+    std::cout << kThinLine << "\n";
+
+    if (!menuMessage_.empty()) {
+        std::cout << " ! " << menuMessage_ << "\n";
+    }
+}
+
+int ConsoleMenu::readMenuChoice() {
+    std::cout << "Введите номер пункта (1–8) и нажмите Enter: ";
+    std::string line;
+    if (!system_.readLine(line)) {
+        return 8;
+    }
+    if (line.size() == 1 && line[0] >= '1' && line[0] <= '8') {
+        return line[0] - '0';
+    }
+    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 1 до 8."
+                                : "Пункта «" + line + "» нет. Выберите пункт от 1 до 8.";
+    return 0;
+}
+
+void ConsoleMenu::runMenu() {
+    while (!system_.inputClosed()) {
+        printMenu();
+        menuMessage_.clear();
+        const int choice = readMenuChoice();
+
+        switch (choice) {
+            case 1: system_.showWarehouseStructure(); break;
+            case 2: deliveryMenu(); break;
+            case 3: system_.placeGoods(); break;
+            case 4: orderMenu(); break;
+            case 5: system_.startStocktake(); break;
+            case 6: system_.createShipment(); break;
+            case 7: system_.showNotifications(); break;
+            case 8:
+                std::cout << "\nРабота завершена. До свидания!\n";
+                return;
+            default:
+                continue;   // ошибка ввода — сообщение покажется под меню
+        }
+        system_.waitForEnter();
+    }
+}
+
+void ConsoleMenu::deliveryMenu() {
+    system_.printScenarioTitle("2. Подготовка и приёмка товара");
+    const std::size_t expected = system_.expectedCount();
+    std::cout << "  1. Зарегистрировать поставку (оператор)\n";
+    std::cout << "  2. Принять поставку (кладовщик)   [ожидается: " << expected << "]\n";
+    std::cout << "  3. Проверить сроки поставок\n";
+    std::cout << "  4. Отменить поставку\n";
+    const int choice = system_.readInt("Что делаем", 1, 4, expected > 0 ? 2 : 1);
+    std::cout << "\n";
+
+    if (choice == 1) system_.registerDelivery();
+    else if (choice == 2) system_.receiveDelivery();
+    else if (choice == 3) system_.checkDeliveryDates();
+    else system_.cancelDelivery();
+}
+
+void ConsoleMenu::orderMenu() {
+    system_.printScenarioTitle("4. Создание и комплектация заказа");
+
+    auto open = system_.openOrders();
+    if (open.empty()) {
+        system_.createOrder();
+        return;
+    }
+    std::cout << "  1. Создать новый заказ\n";
+    for (std::size_t i = 0; i < open.size(); ++i)
+        std::cout << "  " << i + 2 << ". " << open[i].description << "\n";
+    const int choice = system_.readInt("Что делаем", 1, static_cast<int>(open.size()) + 1, 1);
+    if (choice == 1) {
+        std::cout << "\n";
+        system_.createOrder();
+        return;
+    }
+
+    const auto& order = open[static_cast<std::size_t>(choice - 2)];
+    bool cancel = false;
+    if (order.picking) {
+        cancel = system_.readInt("1 — дособрать заказ, 2 — отменить заказ", 1, 2, 1) == 2;
+    } else {
+        cancel = system_.readInt("Заказ уже собран. Отменить его? 1 — да, 2 — нет", 1, 2, 2) == 1;
+        if (!cancel) return;
+    }
+    std::cout << "\n";
+    if (cancel) {
+        system_.continueOrder(order.id, true);
+        return;
+    }
+    system_.continueOrder(order.id, false);
+}

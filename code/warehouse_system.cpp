@@ -33,43 +33,14 @@ void clearScreen() {
 WarehouseSystem::WarehouseSystem() {
     warehouse_ = std::make_unique<Warehouse>(1, "Центральный склад", "г. Москва, ул. Складская, 1");
 
-    // Шкаф A: две полки по две ячейки.
-    auto cabinetA = std::make_unique<StorageCabinet>(2, "A");
-    for (int shelfNumber = 1; shelfNumber <= 2; ++shelfNumber) {
-        const std::string shelfName = "A-" + std::to_string(shelfNumber);
-        auto shelf = std::make_unique<Shelf>(nextId_++, shelfName);
-        for (int cellNumber = 1; cellNumber <= 2; ++cellNumber) {
-            shelf->addCell(std::make_unique<StorageCell>(
-                nextId_++, shelfName + "-" + std::to_string(cellNumber), 1.5));
-        }
-        cabinetA->addShelf(std::move(shelf));
-    }
-    warehouse_->addCabinet(std::move(cabinetA));
-
-    // Шкаф B: одна полка с двумя большими ячейками.
-    auto cabinetB = std::make_unique<StorageCabinet>(3, "B");
-    auto shelfB = std::make_unique<Shelf>(nextId_++, "B-1");
-    shelfB->addCell(std::make_unique<StorageCell>(nextId_++, "B-1-1", 3.0));
-    shelfB->addCell(std::make_unique<StorageCell>(nextId_++, "B-1-2", 3.0));
-    cabinetB->addShelf(std::move(shelfB));
-    warehouse_->addCabinet(std::move(cabinetB));
-
-    // Буферные зоны: склад их использует, но не владеет ими (агрегация).
-    bufferZones_.push_back(std::make_unique<BufferZone>(4, "Зона приёмки", 8.0));
-    bufferZones_.push_back(std::make_unique<BufferZone>(5, "Зона отгрузки", 4.0));
-    receivingZone_ = bufferZones_[0].get();
-    shippingZone_ = bufferZones_[1].get();
-    warehouse_->addBufferZone(receivingZone_);
-    warehouse_->addBufferZone(shippingZone_);
-
     products_.push_back(std::make_unique<Product>(10, "Молоко 3,2%", "MLK-001", 0.02));
     products_.push_back(std::make_unique<Product>(11, "Мука пшеничная 2 кг", "FLR-002", 0.05));
     products_.push_back(std::make_unique<Product>(12, "Сахар 1 кг", "SGR-001", 0.03));
 
     // Начальные остатки, чтобы любой сценарий можно было показать сразу.
-    auto milk = std::make_shared<GoodsBatch>(nextId_++, 0.02 * 30, "Молоко 3,2%", 30, products_[0].get());
+    auto milk = std::make_shared<GoodsBatch>(nextId_++, *products_[0], 6);
     warehouse_->placeBatch(milk);
-    auto sugar = std::make_shared<GoodsBatch>(nextId_++, 0.03 * 40, "Сахар 1 кг", 40, products_[2].get());
+    auto sugar = std::make_shared<GoodsBatch>(nextId_++, *products_[2], 4);
     warehouse_->placeBatch(sugar);
 }
 
@@ -80,55 +51,20 @@ void WarehouseSystem::printStatusBar() const {
     double used = 0.0;
     double reserved = 0.0;
     int batchCount = 0;
-    for (StorageCell* cell : warehouse_->getAllCells()) {
-        capacity += cell->getCapacity();
-        used += cell->getCurrentVolume();
-        reserved += cell->getReservedVolume();
-        batchCount += static_cast<int>(cell->getBatches().size());
+    for (const auto& cell : warehouse_->cells()) {
+        capacity += cell.capacity;
+        used += cell.used;
+        reserved += cell.reserved;
+        batchCount += static_cast<int>(cell.batches.size());
     }
 
     std::cout << " Ячейки: занято " << formatVolume(used) << " из " << formatVolume(capacity)
               << " м³ (резерв " << formatVolume(reserved) << " м³), партий: " << batchCount << "\n";
-    std::cout << " Зона приёмки: " << receivingZone_->getBatches().size()
-              << " парт. | Зона отгрузки: " << shippingZone_->getBatches().size() << " парт.\n";
+    std::cout << " Зона приёмки: " << warehouse_->waiting().size()
+              << " парт. | Зона отгрузки: " << warehouse_->stagedCount() << " парт.\n";
     std::cout << " Поставок ожидается: " << getExpectedNotes().size()
               << " | заказов: " << orders_.size()
               << " | новых уведомлений: " << countUnreadNotifications() << "\n";
-}
-
-void WarehouseSystem::printMenu() const {
-    clearScreen();
-    std::cout << kLine << "\n";
-    std::cout << "        ИНФОРМАЦИОННАЯ СИСТЕМА СКЛАДА\n";
-    std::cout << " " << warehouse_->getName() << ", " << warehouse_->getAddress() << "\n";
-    std::cout << kLine << "\n";
-    printStatusBar();
-    std::cout << kThinLine << "\n";
-
-    const std::size_t expected = getExpectedNotes().size();
-    const std::size_t waiting = receivingZone_->getBatches().size();
-    const std::size_t picking = getOrdersWithStatus(OrderStatus::Picking).size();
-    const std::size_t ready = getOrdersWithStatus(OrderStatus::Completed).size();
-    const int unread = countUnreadNotifications();
-
-    std::cout << " 1. Показать структуру склада\n";
-    std::cout << " 2. Подготовка и приёмка товара";
-    if (expected > 0) std::cout << "   (ожидается поставок: " << expected << ")";
-    std::cout << "\n 3. Размещение товара";
-    if (waiting > 0) std::cout << "   (ждут размещения: " << waiting << ")";
-    std::cout << "\n 4. Создание и комплектация заказа";
-    if (picking > 0) std::cout << "   (не собрано заказов: " << picking << ")";
-    std::cout << "\n 5. Инвентаризация";
-    std::cout << "\n 6. Отгрузка товара";
-    if (ready > 0) std::cout << "   (готово заказов: " << ready << ")";
-    std::cout << "\n 7. Показать уведомления";
-    if (unread > 0) std::cout << "   (новых: " << unread << ")";
-    std::cout << "\n 8. Выход\n";
-    std::cout << kThinLine << "\n";
-
-    if (!menuMessage_.empty()) {
-        std::cout << " ! " << menuMessage_ << "\n";
-    }
 }
 
 void WarehouseSystem::printScenarioTitle(const std::string& title) const {
@@ -170,20 +106,6 @@ bool WarehouseSystem::readLine(std::string& line) {
     const auto last = line.find_last_not_of(" \t\r");
     line = first == std::string::npos ? "" : line.substr(first, last - first + 1);
     return true;
-}
-
-int WarehouseSystem::readMenuChoice() {
-    std::cout << "Введите номер пункта (1–8) и нажмите Enter: ";
-    std::string line;
-    if (!readLine(line)) {
-        return 8;
-    }
-    if (line.size() == 1 && line[0] >= '1' && line[0] <= '8') {
-        return line[0] - '0';
-    }
-    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 1 до 8."
-                                : "Пункта «" + line + "» нет. Выберите пункт от 1 до 8.";
-    return 0;
 }
 
 int WarehouseSystem::readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue) {
@@ -265,8 +187,8 @@ std::shared_ptr<DeliveryNote> WarehouseSystem::chooseExpectedNote() {
 
 int WarehouseSystem::countFreeUnits(double unitVolume) const {
     int units = 0;
-    for (StorageCell* cell : warehouse_->getAllCells()) {
-        const double freeVolume = cell->getCapacity() - cell->getCurrentVolume() - cell->getReservedVolume();
+    for (const auto& cell : warehouse_->cells()) {
+        const double freeVolume = cell.capacity - cell.used - cell.reserved;
         if (freeVolume > 0.0) units += static_cast<int>((freeVolume + 0.0001) / unitVolume);
     }
     return units;
@@ -286,30 +208,6 @@ int WarehouseSystem::countUnreadNotifications() const {
 }
 
 // ---------- Меню ----------
-
-void WarehouseSystem::runMenu() {
-    while (!inputClosed_) {
-        printMenu();
-        menuMessage_.clear();
-        const int choice = readMenuChoice();
-
-        switch (choice) {
-            case 1: showWarehouseStructure(); break;
-            case 2: deliveryMenu(); break;
-            case 3: placeGoods(); break;
-            case 4: orderMenu(); break;
-            case 5: startStocktake(); break;
-            case 6: createShipment(); break;
-            case 7: showNotifications(); break;
-            case 8:
-                std::cout << "\nРабота завершена. До свидания!\n";
-                return;
-            default:
-                continue;   // ошибка ввода — сообщение покажется под меню
-        }
-        waitForEnter();
-    }
-}
 
 // ---------- 1. Структура склада ----------
 
@@ -341,22 +239,6 @@ void WarehouseSystem::showWarehouseStructure() const {
 
 // ---------- 2. Подготовка и приёмка ----------
 
-void WarehouseSystem::deliveryMenu() {
-    printScenarioTitle("2. Подготовка и приёмка товара");
-    const std::size_t expected = getExpectedNotes().size();
-    std::cout << "  1. Зарегистрировать поставку (оператор)\n";
-    std::cout << "  2. Принять поставку (кладовщик)   [ожидается: " << expected << "]\n";
-    std::cout << "  3. Проверить сроки поставок\n";
-    std::cout << "  4. Отменить поставку\n";
-    const int choice = readInt("Что делаем", 1, 4, expected > 0 ? 2 : 1);
-    std::cout << "\n";
-
-    if (choice == 1) registerDelivery();
-    else if (choice == 2) receiveDelivery();
-    else if (choice == 3) checkDeliveryDates();
-    else cancelDelivery();
-}
-
 void WarehouseSystem::registerDelivery() {
     printClassChain({"WarehouseSystem", "DeliveryNote", "DeliveryNoteItem", "Warehouse", "StorageCell"});
 
@@ -368,7 +250,7 @@ void WarehouseSystem::registerDelivery() {
     for (int index = 0; index < positions; ++index) {
         std::cout << "Позиция " << (index + 1) << ":\n";
         Product* product = chooseProduct(index + 1);
-        const int quantity = readInt("  Ожидаемое количество, шт.", 1, 300, 50);
+        const int quantity = readInt("  Ожидаемое количество, шт.", 1, 300, 10);
         lines.emplace_back(product, quantity);
     }
     const int days = readInt("Срок поставки — через сколько дней", 0, 30, 3);
@@ -408,10 +290,10 @@ bool WarehouseSystem::prepareItem(DeliveryNote& note, DeliveryNoteItem* item, st
         }
     };
 
-    StorageCell* cell = warehouse_->findFreeCell(volume);
-    if (cell != nullptr && cell->reserveSpace(volume)) {
-        item->setStorageCell(cell, volume);
-        addAddress(cell->getAddress());
+    auto cell = warehouse_->suggestCell(volume);
+    if (cell && warehouse_->reserve(cell->address, volume)) {
+        item->setStorageCell(cell->address, volume);
+        addAddress(cell->address);
         return true;
     }
 
@@ -425,12 +307,12 @@ bool WarehouseSystem::prepareItem(DeliveryNote& note, DeliveryNoteItem* item, st
     std::cout << "WarehouseSystem::prepareItem: в одну ячейку не помещается, резервируем несколько.\n";
     int left = quantity;
     while (left > 0) {
-        cell = warehouse_->findFreeCell(unit);
-        if (cell == nullptr) break;
-        const int fit = std::min(left, static_cast<int>((cell->getAvailableVolume() + 0.0001) / unit));
-        if (fit <= 0 || !cell->reserveSpace(fit * unit)) break;
-        item->setStorageCell(cell, fit * unit);
-        addAddress(cell->getAddress());
+        cell = warehouse_->suggestCell(unit);
+        if (!cell) break;
+        const int fit = std::min(left, static_cast<int>((cell->freeVolume() + 0.0001) / unit));
+        if (fit <= 0 || !warehouse_->reserve(cell->address, fit * unit)) break;
+        item->setStorageCell(cell->address, fit * unit);
+        addAddress(cell->address);
         left -= fit;
     }
     return left == 0;
@@ -508,7 +390,7 @@ void WarehouseSystem::receiveDelivery() {
         item->setActualQuantity(decision.actual);
         const int difference = item->calculateDifference();
         for (const auto& reservation : item->getReservations()) {
-            reservation.cell->releaseSpace(reservation.volume);   // резерв снимается после приёмки
+            warehouse_->release(reservation.address, reservation.volume);   // резерв снимается после приёмки
         }
 
         if (!decision.accept) {
@@ -529,10 +411,9 @@ void WarehouseSystem::receiveDelivery() {
         }
 
         // Партия создаётся по фактическому количеству и ждёт размещения в зоне приёмки.
-        auto batch = std::make_shared<GoodsBatch>(nextId_++, product->getUnitVolume() * decision.actual,
-                                                  product->getName(), decision.actual, product);
+        auto batch = std::make_shared<GoodsBatch>(nextId_++, *product, decision.actual);
         batch->receive();
-        if (receivingZone_->placeBatch(batch)) {
+        if (warehouse_->receive(batch)) {
             ++batchesWaiting;
         } else if (!warehouse_->placeBatch(batch)) {
             item->reject();
@@ -575,7 +456,7 @@ void WarehouseSystem::cancelDelivery() {
     std::cout << "WarehouseSystem::cancelDelivery: отмена поставки " << note->getNumber() << ".\n";
     for (const auto& item : note->getItems()) {
         for (const auto& reservation : item->getReservations()) {
-            reservation.cell->releaseSpace(reservation.volume);
+            warehouse_->release(reservation.address, reservation.volume);
         }
     }
     addNotification(note->createNotification(nextId_++, "отменена, резерв ячеек снят", "Оператор"));
@@ -619,7 +500,7 @@ void WarehouseSystem::placeGoods() {
     printClassChain({"WarehouseSystem", "Warehouse", "StorageCabinet", "Shelf", "StorageCell", "GoodsBatch"});
 
     // Копия списка: при размещении партии удаляются из зоны приёмки.
-    const std::vector<std::shared_ptr<GoodsBatch>> waiting = receivingZone_->getBatches();
+    const auto waiting = warehouse_->waiting();
     if (waiting.empty()) {
         std::cout << "Нет партий, ожидающих размещения. Сначала примите поставку (пункт 2).\n";
         return;
@@ -627,9 +508,9 @@ void WarehouseSystem::placeGoods() {
 
     std::cout << "Партии в зоне приёмки:\n";
     for (std::size_t index = 0; index < waiting.size(); ++index) {
-        std::cout << "  " << (index + 1) << ". Партия #" << waiting[index]->id << " «"
-                  << waiting[index]->productName << "», " << waiting[index]->quantity << " шт., "
-                  << formatVolume(waiting[index]->volume) << " м³\n";
+        std::cout << "  " << (index + 1) << ". Партия #" << waiting[index].id << " «"
+                  << waiting[index].product->getName() << "», " << waiting[index].quantity << " шт., "
+                  << formatVolume(waiting[index].getVolume()) << " м³\n";
     }
     std::cout << "  0. Разместить все\n";
     const int choice = readInt("Какую партию размещаем", 0, static_cast<int>(waiting.size()), 0);
@@ -639,49 +520,42 @@ void WarehouseSystem::placeGoods() {
     int total = 0;
     for (std::size_t index = 0; index < waiting.size(); ++index) {
         if (choice != 0 && static_cast<std::size_t>(choice - 1) != index) continue;
-        const std::shared_ptr<GoodsBatch>& batch = waiting[index];
+        const auto& batch = waiting[index];
         ++total;
 
-        std::cout << "WarehouseSystem::placeGoods: размещение партии #" << batch->id << ".\n";
-        StorageCell* cell = warehouse_->findFreeCell(batch->volume);
-        if (cell != nullptr) {
-            cell->getAvailableVolume();
-            const bool confirmed = readInt("Кладовщик: товар положен в ячейку " + cell->getAddress() +
+        std::cout << "WarehouseSystem::placeGoods: размещение партии #" << batch.id << ".\n";
+        auto cell = warehouse_->suggestCell(batch.getVolume());
+        if (cell) {
+
+            const bool confirmed = readInt("Кладовщик: товар положен в ячейку " + cell->address +
                                            "? 1 — да, 2 — нет", 1, 2, 1) == 1;
             if (!confirmed) {
                 std::cout << "WarehouseSystem::placeGoods: размещение не подтверждено, задание остаётся открытым.\n";
-            } else if (cell->placeBatch(batch)) {
+            } else if (warehouse_->putAway(batch.id, cell->address, batch.quantity, nextId_++)) {
                 ++placed;
                 std::cout << "WarehouseSystem::placeGoods: кладовщик подтвердил размещение в ячейке "
-                          << cell->getAddress() << ".\n";
+                          << cell->address << ".\n";
             }
             continue;
         }
 
         // Целиком партия не помещается ни в одну ячейку — раскладываем её по частям.
         std::cout << "WarehouseSystem::placeGoods: партия целиком не помещается, раскладываем по частям.\n";
-        while (batch->location == receivingZone_ && batch->quantity > 0) {
-            cell = warehouse_->findFreeCell(batch->getUnitVolume());
-            if (cell == nullptr) break;
-            const int fit = static_cast<int>((cell->getAvailableVolume() + 0.0001) / batch->getUnitVolume());
-            if (fit >= batch->quantity) {
-                cell->placeBatch(batch);
-                break;
-            }
-            const std::shared_ptr<GoodsBatch> part = batch->split(nextId_++, fit);
-            if (!part) break;
-            if (!cell->placeBatch(part)) {
-                receivingZone_->placeBatch(part);   // не должно случаться, но товар не теряем
-                break;
-            }
+        int left = batch.quantity;
+        const double unit = batch.product->getUnitVolume();
+        while (left > 0) {
+            cell = warehouse_->suggestCell(unit);
+            if (!cell) break;
+            const int fit = std::min(left, static_cast<int>((cell->freeVolume() + 0.0001) / unit));
+            if (!warehouse_->putAway(batch.id, cell->address, fit, nextId_++)) break;
+            left -= fit;
         }
-
-        if (batch->location != receivingZone_) {
+        if (left == 0) {
             ++placed;
-            std::cout << "WarehouseSystem::placeGoods: партия #" << batch->id << " размещена по частям.\n";
+            std::cout << "WarehouseSystem::placeGoods: партия #" << batch.id << " размещена по частям.\n";
         } else {
-            addNotification("Нет места для " + std::to_string(batch->quantity) + " шт. «" + batch->productName +
-                            "» (партия #" + std::to_string(batch->id) + "), они остаются в зоне приёмки",
+            addNotification("Нет места для " + std::to_string(left) + " шт. «" + batch.product->getName() +
+                            "» (партия #" + std::to_string(batch.id) + "), они остаются в зоне приёмки",
                             "Размещение", "Кладовщик");
         }
     }
@@ -690,52 +564,6 @@ void WarehouseSystem::placeGoods() {
 
 // ---------- 4. Заказ ----------
 
-void WarehouseSystem::orderMenu() {
-    printScenarioTitle("4. Создание и комплектация заказа");
-
-    // Заказы, которые ещё не отгружены: недособранные можно дособрать, любые — отменить.
-    std::vector<WarehouseOrder*> open = getOrdersWithStatus(OrderStatus::Picking);
-    for (WarehouseOrder* order : getOrdersWithStatus(OrderStatus::Completed)) open.push_back(order);
-    if (open.empty()) {
-        createOrder();
-        return;
-    }
-
-    std::cout << "  1. Создать новый заказ\n";
-    for (std::size_t index = 0; index < open.size(); ++index) {
-        std::cout << "  " << (index + 2) << ". Заказ #" << open[index]->getId() << " ("
-                  << WarehouseOrder::statusText(open[index]->getStatus()) << "):";
-        for (const auto& item : open[index]->getItems()) {
-            std::cout << " «" << item->getProduct()->getName() << "» " << item->getPickedQuantity()
-                      << " из " << item->getQuantity() << " шт.;";
-        }
-        std::cout << "\n";
-    }
-    const int choice = readInt("Что делаем", 1, static_cast<int>(open.size()) + 1, 1);
-    if (choice == 1) {
-        std::cout << "\n";
-        createOrder();
-        return;
-    }
-
-    WarehouseOrder* order = open[static_cast<std::size_t>(choice - 2)];
-    bool cancel = false;
-    if (order->getStatus() == OrderStatus::Picking) {
-        cancel = readInt("1 — дособрать заказ, 2 — отменить заказ", 1, 2, 1) == 2;
-    } else {
-        cancel = readInt("Заказ уже собран. Отменить его? 1 — да, 2 — нет", 1, 2, 2) == 1;
-        if (!cancel) return;
-    }
-    std::cout << "\n";
-    if (cancel) {
-        cancelOrder(order);
-        return;
-    }
-    printClassChain({"WarehouseSystem", "WarehouseOrder", "OrderItem", "GoodsBatch", "StorageCell"});
-    printMethodsHeader();
-    pickOrder(order);
-}
-
 void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
     printClassChain({"WarehouseSystem", "WarehouseOrder", "OrderItem", "GoodsBatch", "BufferZone"});
     printMethodsHeader();
@@ -743,8 +571,32 @@ void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
     std::cout << "WarehouseSystem::cancelOrder: отмена, " << orderName << ".\n";
 
     // Уже отобранный товар возвращается на склад через зону приёмки.
+    // Сначала планируем все позиции. При нехватке места заказ сохраняется целиком.
+    double zoneFree = warehouse_->receivingFree();
+    auto cells = warehouse_->cells();
+    std::vector<std::string> destinations;
+    for (const auto& item : order->getItems()) {
+        const double volume = item->getPickedQuantity() * item->getProduct()->getUnitVolume();
+        std::string address;
+        if (zoneFree + 0.0001 >= volume) {
+            zoneFree -= volume;
+        } else {
+            auto cell = std::find_if(cells.begin(), cells.end(), [volume](const CellView& place) {
+                return place.freeVolume() + 0.0001 >= volume;
+            });
+            if (cell == cells.end()) {
+                std::cout << "Отмена отложена: для возврата недостаточно места. Заказ сохранён.\n";
+                return;
+            }
+            cell->used += volume;
+            address = cell->address;
+        }
+        destinations.push_back(address);
+    }
+    std::size_t index = 0;
     int returned = 0;
     for (const auto& item : order->getItems()) {
+        const auto& address = destinations[index++];
         const int picked = item->getPickedQuantity();
         if (picked == 0) continue;
         Product* product = item->getProduct();
@@ -752,14 +604,12 @@ void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
         // Если товар уже перенесли в зону отгрузки, забираем его оттуда.
         const std::shared_ptr<GoodsBatch>& pickedBatch = item->getPickedBatch();
         if (pickedBatch && pickedBatch->quantity > 0) {
-            if (pickedBatch->location != nullptr) pickedBatch->location->removeBatch(pickedBatch.get());
+            warehouse_->removeBatch(pickedBatch.get());
             pickedBatch->decreaseQuantity(pickedBatch->quantity, true);
         }
-        auto batch = std::make_shared<GoodsBatch>(nextId_++, product->getUnitVolume() * picked,
-                                                  product->getName(), picked, product);
-        if (!receivingZone_->placeBatch(batch)) {
-            warehouse_->placeBatch(batch);
-        }
+        auto batch = std::make_shared<GoodsBatch>(nextId_++, *product, picked);
+        if (address.empty()) warehouse_->receive(batch);
+        else warehouse_->placeAt(address, batch);
         returned += picked;
     }
 
@@ -771,7 +621,7 @@ void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
     addNotification(orderName + " отменён, возвращено на склад " + std::to_string(returned) + " шт.",
                     "Заказ", "Оператор");
     std::cout << "\nИтог: " << orderName << " отменён; товар (" << returned
-              << " шт.) ждёт размещения в зоне приёмки (пункт 3).\n";
+              << " шт.) возвращён на склад.\n";
 }
 
 void WarehouseSystem::createOrder() {
@@ -784,7 +634,7 @@ void WarehouseSystem::createOrder() {
     for (int index = 0; index < positions; ++index) {
         std::cout << "Позиция " << (index + 1) << ":\n";
         Product* product = chooseProduct(index + 1);
-        const int quantity = readInt("  Количество, шт.", 1, 1000, 10);
+        const int quantity = readInt("  Количество, шт.", 1, 1000, 4);
         lines.emplace_back(product, quantity);
     }
 
@@ -810,27 +660,23 @@ void WarehouseSystem::pickOrder(WarehouseOrder* order) {
         if (need <= 0) continue;
 
         // Определяем, где лежит товар, и отбираем его из партий по очереди.
-        for (const auto& batch : warehouse_->findBatches(product->getName())) {
+        for (const auto& batch : warehouse_->findBatches(*product)) {
             if (need == 0) break;
-            const int take = std::min(need, batch->getAvailableQuantity());
+            const int take = std::min(need, batch.available);
             if (take <= 0) continue;
 
             std::cout << "WarehouseSystem::pickOrder: задание кладовщику — взять " << take << " шт., место: "
-                      << batch->location->getTitle() << ".\n";
+                      << batch.place << ".\n";
             const int picked = readInt("Кладовщик: сколько отобрано (меньше — нехватка или брак)", 0, take, take);
             if (picked < take) {
                 addNotification("Заказ #" + std::to_string(order->getId()) + ": отобрано " + std::to_string(picked) +
                                 " из " + std::to_string(take) + " шт. «" + product->getName() + "» (" +
-                                batch->location->getTitle() + ")", "Заказ", "Оператор");
+                                batch.place + ")", "Заказ", "Оператор");
             }
-            if (picked == 0 || !batch->reserveQuantity(picked)) continue;
+            if (picked == 0 || !warehouse_->pick(batch.id, picked)) continue;
 
-            item->addBatch(batch);
+            item->addBatch(batch.id);
             item->pick(picked);
-            batch->decreaseQuantity(picked, true);
-            if (batch->quantity == 0) {
-                warehouse_->removeBatch(batch.get());   // партия закончилась — ячейка освобождается
-            }
             need -= picked;
             pickedNow += picked;
         }
@@ -861,13 +707,13 @@ void WarehouseSystem::startStocktake() {
 
     // Что лежит в ячейках по данным учёта.
     struct CheckLine {
-        StorageCell* cell;
-        std::shared_ptr<GoodsBatch> batch;
+        std::string address;
+        BatchView batch;
         int actual;
     };
     std::vector<CheckLine> lines;
-    for (StorageCell* cell : warehouse_->getAllCells()) {
-        for (const auto& batch : cell->getBatches()) lines.push_back({cell, batch, batch->quantity});
+    for (const auto& cell : warehouse_->cells()) {
+        for (const auto& batch : cell.batches) lines.push_back({cell.address, batch, batch.quantity});
     }
     if (lines.empty()) {
         std::cout << "В ячейках нет товара — проверять нечего.\n";
@@ -879,9 +725,9 @@ void WarehouseSystem::startStocktake() {
     bool saved = false;
     while (!saved) {
         for (auto& line : lines) {
-            line.actual = readInt("  " + line.cell->getAddress() + ", «" + line.batch->productName +
-                                  "», по учёту " + std::to_string(line.batch->quantity) + " шт.",
-                                  -1, 10000, line.batch->quantity);
+            line.actual = readInt("  " + line.address + ", «" + line.batch.product->getName() +
+                                  "», по учёту " + std::to_string(line.batch.quantity) + " шт.",
+                                  -1, 10000, line.batch.quantity);
         }
         saved = readInt("Сохранить результаты? 1 — да, 2 — ввести заново", 1, 2, 1) == 1;
     }
@@ -895,8 +741,8 @@ void WarehouseSystem::startStocktake() {
     int skipped = 0;
     for (const auto& line : lines) {
         StocktakeItem* item = session->addItem(std::make_unique<StocktakeItem>(
-            nextId_++, line.batch->product, line.cell, line.batch->quantity));
-        line.batch->product->printInfo();
+            nextId_++, line.batch.product, line.address, line.batch.quantity));
+        line.batch.product->printInfo();
         if (line.actual < 0) {
             item->markForRecheck();
             ++skipped;
@@ -905,14 +751,18 @@ void WarehouseSystem::startStocktake() {
         item->setActualQuantity(line.actual);
         if (item->calculateDifference() == 0) continue;
 
+        if (!warehouse_->reconcile(line.address, line.batch.id, line.actual)) {
+            addNotification(item->createNotification(nextId_++));
+            item->markForRecheck();
+            ++differences;
+            ++skipped;
+            std::cout << "Излишек превышает вместимость: нужен повторный пересчёт.\n";
+            continue;
+        }
         ++differences;
         addNotification(item->createNotification(nextId_++));
-        std::cout << "WarehouseSystem::startStocktake: " << line.cell->getAddress() << " — "
+        std::cout << "WarehouseSystem::startStocktake: " << line.address << " — "
                   << (item->getDifference() < 0 ? "недостача списана" : "излишек оприходован") << ".\n";
-        line.batch->changeQuantity(line.actual);
-        if (line.actual == 0) {
-            warehouse_->removeBatch(line.batch.get());
-        }
     }
 
     const bool complete = session->isComplete();
@@ -1010,8 +860,7 @@ void WarehouseSystem::createShipment() {
         // Собранный товар оформляется партией (или дополняется, если заказ дособирали).
         std::shared_ptr<GoodsBatch> batch = orderItem->getPickedBatch();
         if (!batch) {
-            batch = std::make_shared<GoodsBatch>(nextId_++, product->getUnitVolume() * picked,
-                                                 product->getName(), picked, product);
+            batch = std::make_shared<GoodsBatch>(nextId_++, *product, picked);
             batch->reserveQuantity(picked);
             orderItem->setPickedBatch(batch);
         } else if (batch->quantity < picked) {
@@ -1033,12 +882,12 @@ void WarehouseSystem::createShipment() {
         }
 
         if (batch->quantity == 0) {
-            if (batch->location != nullptr) batch->location->removeBatch(batch.get());
-        } else if (batch->location != shippingZone_ && batch->volume > shippingZone_->getCapacity()) {
+            warehouse_->removeBatch(batch.get());
+        } else if (!warehouse_->isShipping(*batch) && batch->getVolume() > warehouse_->shippingCapacity()) {
             // Крупный заказ больше всей зоны — его грузят в транспорт сразу.
             std::cout << "WarehouseSystem::createShipment: «" << product->getName()
                       << "» больше зоны отгрузки, грузится сразу в транспорт.\n";
-        } else if (batch->location != shippingZone_ && !shippingZone_->placeBatch(batch)) {
+        } else if (!warehouse_->isShipping(*batch) && !warehouse_->stage(batch)) {
             allInZone = false;
             addNotification("В зоне отгрузки нет места для «" + product->getName() + "»", "Отгрузка", "Оператор");
         }
@@ -1055,7 +904,7 @@ void WarehouseSystem::createShipment() {
         const bool confirmed =
             readInt("Оператор: товар и документы проверены, подтвердить отгрузку? 1 — да, 2 — нет", 1, 2, 1) == 1;
         if (confirmed) {
-            shipped = shipment->dispatch();
+            shipped = shipment->dispatch(*warehouse_);
             addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
         } else {
             std::cout << "WarehouseSystem::createShipment: отгрузка не подтверждена, товар остаётся в зоне отгрузки.\n";
@@ -1089,5 +938,28 @@ void WarehouseSystem::showNotifications() {
     for (const auto& notification : notifications_) {
         notification->printInfo();
         notification->markAsRead();
+    }
+}
+
+std::vector<OrderChoice> WarehouseSystem::openOrders() const {
+    std::vector<OrderChoice> result;
+    for (const auto& order : orders_) {
+        if (order->getStatus() == OrderStatus::Shipped) continue;
+        std::ostringstream label;
+        label << "Заказ #" << order->getId() << " (" << WarehouseOrder::statusText(order->getStatus()) << ")";
+        for (const auto& item : order->getItems())
+            label << " «" << item->getProduct()->getName() << "» " << item->getPickedQuantity()
+                  << " из " << item->getQuantity() << " шт.";
+        result.push_back({order->getId(), order->getStatus() == OrderStatus::Picking, label.str()});
+    }
+    return result;
+}
+
+void WarehouseSystem::continueOrder(int id, bool cancel) {
+    for (const auto& order : orders_) {
+        if (order->getId() != id || order->getStatus() == OrderStatus::Shipped) continue;
+        if (cancel) cancelOrder(order.get());
+        else if (order->getStatus() == OrderStatus::Picking) pickOrder(order.get());
+        return;
     }
 }

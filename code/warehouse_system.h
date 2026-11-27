@@ -6,18 +6,26 @@
 #include <string>
 #include <vector>
 
+struct OrderChoice { int id; bool picking; std::string description; };
+
 class WarehouseSystem {
 public:
     WarehouseSystem();
 
-    void runMenu();
-
+    std::string warehouseTitle() const { return warehouse_->getName() + ", " + warehouse_->getAddress(); }
+    auto expectedCount() const { return getExpectedNotes().size(); }
+    auto waitingCount() const { return warehouse_->waiting().size(); }
+    auto orderCount(bool picking) const {
+        return getOrdersWithStatus(picking ? OrderStatus::Picking : OrderStatus::Completed).size();
+    }
+    bool inputClosed() const { return inputClosed_; }
+    std::vector<OrderChoice> openOrders() const;
+    void continueOrder(int id, bool cancel);
     // Методы из диаграммы классов.
     void registerDelivery();
     void receiveDelivery();
     void placeGoods();
     void createOrder();
-    void pickOrder(WarehouseOrder* order);
     void startStocktake();
     void createShipment();
     void checkDeliveryDates();
@@ -26,26 +34,31 @@ public:
     void showWarehouseStructure() const;
     void showNotifications();
 
+    void printStatusBar() const;
+
+    bool readLine(std::string& line);
+
+    int readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue);
+
+    void waitForEnter();
+
+    void printScenarioTitle(const std::string& title) const;
+
+    int countUnreadNotifications() const;
+
 private:
+    void pickOrder(WarehouseOrder* order);
+
     // Пункты меню, в которых несколько действий.
-    void deliveryMenu();
-    void orderMenu();
     void cancelOrder(WarehouseOrder* order);
 
     // Вывод на экран.
-    void printMenu() const;
-    void printStatusBar() const;
-    void printScenarioTitle(const std::string& title) const;
     void printClassChain(const std::vector<std::string>& chain) const;
     void printMethodsHeader() const;
     void printProducts() const;
 
     // Ввод с клавиатуры: Enter без числа подставляет значение по умолчанию.
-    bool readLine(std::string& line);
-    int readMenuChoice();
-    int readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue);
     Product* chooseProduct(int defaultNumber);
-    void waitForEnter();
 
     void addNotification(std::unique_ptr<Notification> notification);
     void addNotification(const std::string& message, const std::string& type, const std::string& role);
@@ -55,13 +68,8 @@ private:
     void scanProduct(const Product* product);
     int countFreeUnits(double unitVolume) const;
     std::vector<WarehouseOrder*> getOrdersWithStatus(OrderStatus status) const;
-    int countUnreadNotifications() const;
 
     std::unique_ptr<Warehouse> warehouse_;
-    std::vector<std::unique_ptr<BufferZone>> bufferZones_;
-    BufferZone* receivingZone_ = nullptr;
-    BufferZone* shippingZone_ = nullptr;
-
     std::vector<std::unique_ptr<Product>> products_;
     std::vector<std::shared_ptr<DeliveryNote>> deliveryNotes_;
     std::vector<std::shared_ptr<Delivery>> deliveries_;
@@ -70,7 +78,6 @@ private:
     std::vector<std::unique_ptr<Shipment>> shipments_;
     std::vector<std::unique_ptr<Notification>> notifications_;
 
-    std::string menuMessage_;    // сообщение под меню (например, об ошибке ввода)
     bool inputClosed_ = false;   // ввод закончился (Ctrl+D / конец файла)
     int nextId_ = 100;
     int deliveryCounter_ = 0;

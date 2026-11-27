@@ -103,13 +103,13 @@ void DeliveryNoteItem::setActualQuantity(int quantity) {
     std::cout << "DeliveryNoteItem::setActualQuantity: фактическое количество — " << quantity << " шт.\n";
 }
 
-void DeliveryNoteItem::setStorageCell(StorageCell* cell, double reservedVolume) {
-    if (cell == nullptr) {
+void DeliveryNoteItem::setStorageCell(const std::string& address, double reservedVolume) {
+    if (address.empty()) {
         return;
     }
-    reservations_.push_back({cell, reservedVolume});
+    reservations_.push_back({address, reservedVolume});
     std::cout << "DeliveryNoteItem::setStorageCell: для позиции «" << product_->getName()
-              << "» назначена ячейка " << cell->getAddress() << ".\n";
+              << "» назначена ячейка " << address << ".\n";
 }
 
 int DeliveryNoteItem::calculateDifference() const {
@@ -275,9 +275,9 @@ bool OrderItem::isComplete() const {
     return result;
 }
 
-void OrderItem::addBatch(const std::shared_ptr<GoodsBatch>& batch) {
-    batches_.push_back(batch);
-    std::cout << "OrderItem::addBatch: партия #" << batch->id << " связана с позицией заказа.\n";
+void OrderItem::addBatch(int batchId) {
+    batchIds_.push_back(batchId);
+    std::cout << "OrderItem::addBatch: партия #" << batchId << " связана с позицией заказа.\n";
 }
 
 void OrderItem::setPickedBatch(const std::shared_ptr<GoodsBatch>& batch) {
@@ -365,9 +365,9 @@ OrderStatus WarehouseOrder::getStatus() const { return status_; }
 
 // StocktakeItem
 
-StocktakeItem::StocktakeItem(int id, Product* product, StorageCell* cell, int expectedQuantity)
-    : id_(id), expectedQuantity_(expectedQuantity), product_(product), storageCell_(cell) {
-    std::cout << "StocktakeItem::StocktakeItem: позиция создана, ячейка " << storageCell_->getAddress()
+StocktakeItem::StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity)
+    : id_(id), expectedQuantity_(expectedQuantity), product_(product), address_(address) {
+    std::cout << "StocktakeItem::StocktakeItem: позиция создана, ячейка " << address_
               << ", товар «" << product_->getName() << "», по учёту " << expectedQuantity_ << " шт.\n";
 }
 
@@ -396,7 +396,7 @@ bool StocktakeItem::isCorrect() const {
 
 void StocktakeItem::markForRecheck() {
     status_ = "повторная проверка";
-    std::cout << "StocktakeItem::markForRecheck: ячейка " << storageCell_->getAddress()
+    std::cout << "StocktakeItem::markForRecheck: ячейка " << address_
               << " отмечена для повторной проверки.\n";
 }
 
@@ -408,13 +408,13 @@ std::unique_ptr<Notification> StocktakeItem::createNotification(int id) const {
     std::cout << "StocktakeItem::createNotification: уведомление о расхождении.\n";
     const int amount = difference_ < 0 ? -difference_ : difference_;
     return std::make_unique<Notification>(
-        id, "Ячейка " + storageCell_->getAddress() + ", «" + product_->getName() + "»: " + status_ +
+        id, "Ячейка " + address_ + ", «" + product_->getName() + "»: " + status_ +
             " " + std::to_string(amount) + " шт.",
         "Инвентаризация", "Оператор");
 }
 
 void StocktakeItem::printInfo() const {
-    std::cout << "StocktakeItem::printInfo: позиция #" << id_ << ", ячейка " << storageCell_->getAddress()
+    std::cout << "StocktakeItem::printInfo: позиция #" << id_ << ", ячейка " << address_
               << ", товар «" << product_->getName() << "», по учёту " << expectedQuantity_
               << ", фактически " << actualQuantity_ << " шт., статус — " << status_ << ".\n";
 }
@@ -534,7 +534,7 @@ bool Shipment::checkReadiness() {
     return result;
 }
 
-bool Shipment::dispatch() {
+bool Shipment::dispatch(Warehouse& warehouse) {
     if (status_ != ShipmentStatus::Ready) {
         std::cout << "Shipment::dispatch: отгрузка #" << id_ << " не готова, отгрузить нельзя.\n";
         return false;
@@ -546,9 +546,7 @@ bool Shipment::dispatch() {
         if (!batch) {
             continue;
         }
-        if (batch->location != nullptr) {
-            batch->location->removeBatch(batch.get());
-        }
+        warehouse.removeBatch(batch.get());
         batch->decreaseQuantity(batch->quantity, true);
     }
 

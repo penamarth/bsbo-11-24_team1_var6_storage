@@ -54,7 +54,7 @@ private:
 
 // Резерв места в одной ячейке под позицию накладной.
 struct CellReservation {
-    StorageCell* cell;
+    std::string address;
     double volume;
 };
 
@@ -63,7 +63,7 @@ public:
     DeliveryNoteItem(int id, Product* product, int expectedQuantity);
 
     void setActualQuantity(int quantity);
-    void setStorageCell(StorageCell* cell, double reservedVolume);
+    void setStorageCell(const std::string& address, double reservedVolume);
     int calculateDifference() const;
     bool isQuantityCorrect() const;
     void reject();
@@ -144,7 +144,7 @@ public:
     void pick(int quantity);
     void cancelPick(int quantity);
     bool isComplete() const;
-    void addBatch(const std::shared_ptr<GoodsBatch>& batch);
+    void addBatch(int batchId);
     void setPickedBatch(const std::shared_ptr<GoodsBatch>& batch);
     void printInfo() const;
 
@@ -158,7 +158,7 @@ private:
     int quantity_;
     int pickedQuantity_ = 0;
     Product* product_;
-    std::vector<std::shared_ptr<GoodsBatch>> batches_;   // партии, из которых отобран товар
+    std::vector<int> batchIds_;   // партии, из которых отобран товар
     std::shared_ptr<GoodsBatch> pickedBatch_;            // собранный товар в зоне отгрузки
 };
 
@@ -188,7 +188,7 @@ private:
 
 class StocktakeItem {
 public:
-    StocktakeItem(int id, Product* product, StorageCell* cell, int expectedQuantity);
+    StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity);
 
     void setActualQuantity(int quantity);
     int calculateDifference();
@@ -209,7 +209,7 @@ private:
     int difference_ = 0;
     std::string status_ = "не проверено";
     Product* product_;
-    StorageCell* storageCell_;
+    std::string address_;
 };
 
 class StocktakeSession {
@@ -256,7 +256,7 @@ public:
 
     ShipmentItem* addItem(std::unique_ptr<ShipmentItem> item);
     bool checkReadiness();
-    bool dispatch();
+    bool dispatch(Warehouse& warehouse);
     void printInfo() const;
 
     void setDeliveryNote(const std::shared_ptr<DeliveryNote>& note);
