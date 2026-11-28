@@ -72,14 +72,6 @@ void WarehouseSystem::printScenarioTitle(const std::string& title) const {
     std::cout << kLine << "\n " << title << "\n" << kLine << "\n";
 }
 
-void WarehouseSystem::printClassChain(const std::vector<std::string>& chain) const {
-    std::cout << "Цепочка вызовов:\n";
-    for (std::size_t index = 0; index < chain.size(); ++index) {
-        std::cout << (index == 0 ? "" : " -> ") << chain[index] << "\n";
-    }
-    std::cout << kThinLine << "\n";
-}
-
 void WarehouseSystem::printMethodsHeader() const {
     std::cout << "\n" << kThinLine << "\nРабота методов:\n";
 }
@@ -213,8 +205,7 @@ int WarehouseSystem::countUnreadNotifications() const {
 
 void WarehouseSystem::showWarehouseStructure() const {
     printScenarioTitle("1. Структура склада");
-    printClassChain({"WarehouseSystem", "Warehouse", "StorageCabinet", "Shelf", "StorageCell", "GoodsBatch"});
-    std::cout << "WarehouseSystem::showWarehouseStructure: вызывается инвентаризация склада.\n\n";
+    std::cout << "WarehouseSystem::showWarehouseStructure: вызван.\n";
     warehouse_->inventory();
 
     // Отобранный по заказам товар уже не в ячейках, но ещё не в зоне отгрузки.
@@ -241,7 +232,7 @@ void WarehouseSystem::showWarehouseStructure() const {
 // ---------- 2. Подготовка и приёмка ----------
 
 void WarehouseSystem::registerDelivery() {
-    printClassChain({"WarehouseSystem", "DeliveryNote", "DeliveryNoteItem", "Warehouse", "StorageCell"});
+    std::cout << "WarehouseSystem::registerDelivery: вызван.\n";
 
     const std::string number = formatNumber("ПН-", deliveryCounter_ + 1);
     std::cout << "Регистрация поставки " << number << " (Enter — значение по умолчанию).\n";
@@ -332,7 +323,7 @@ void WarehouseSystem::scanProduct(const Product* product) {
 }
 
 void WarehouseSystem::receiveDelivery() {
-    printClassChain({"WarehouseSystem", "DeliveryNote", "DeliveryNoteItem", "Delivery", "GoodsBatch", "StorageCell"});
+    std::cout << "WarehouseSystem::receiveDelivery: вызван.\n";
 
     const std::shared_ptr<DeliveryNote> note = chooseExpectedNote();
     if (!note) {
@@ -445,7 +436,7 @@ void WarehouseSystem::receiveDelivery() {
 }
 
 void WarehouseSystem::cancelDelivery() {
-    printClassChain({"WarehouseSystem", "DeliveryNote", "DeliveryNoteItem", "StorageCell"});
+    std::cout << "WarehouseSystem::cancelDelivery: вызван.\n";
     const std::shared_ptr<DeliveryNote> note = chooseExpectedNote();
     if (!note) {
         return;
@@ -465,7 +456,7 @@ void WarehouseSystem::cancelDelivery() {
 }
 
 void WarehouseSystem::checkDeliveryDates() {
-    printClassChain({"WarehouseSystem", "DeliveryNote", "Notification"});
+    std::cout << "WarehouseSystem::checkDeliveryDates: вызван.\n";
     std::cout << "WarehouseSystem::checkDeliveryDates: проверка сроков ожидаемых поставок.\n";
 
     const std::vector<std::shared_ptr<DeliveryNote>> expected = getExpectedNotes();
@@ -496,7 +487,7 @@ void WarehouseSystem::checkDeliveryDates() {
 
 void WarehouseSystem::placeGoods() {
     printScenarioTitle("3. Размещение товара");
-    printClassChain({"WarehouseSystem", "Warehouse", "StorageCabinet", "Shelf", "StorageCell", "GoodsBatch"});
+    std::cout << "WarehouseSystem::placeGoods: вызван.\n";
 
     // Копия списка: при размещении партии удаляются из зоны приёмки.
     const auto waiting = warehouse_->waiting();
@@ -564,7 +555,7 @@ void WarehouseSystem::placeGoods() {
 // ---------- 4. Заказ ----------
 
 void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
-    printClassChain({"WarehouseSystem", "WarehouseOrder", "OrderItem", "GoodsBatch", "BufferZone"});
+    std::cout << "WarehouseSystem::cancelOrder: вызван.\n";
     printMethodsHeader();
     const std::string orderName = "Заказ #" + std::to_string(order->getId());
     std::cout << "WarehouseSystem::cancelOrder: отмена, " << orderName << ".\n";
@@ -624,7 +615,7 @@ void WarehouseSystem::cancelOrder(WarehouseOrder* order) {
 }
 
 void WarehouseSystem::createOrder() {
-    printClassChain({"WarehouseSystem", "WarehouseOrder", "OrderItem", "GoodsBatch", "StorageCell"});
+    std::cout << "WarehouseSystem::createOrder: вызван.\n";
 
     std::cout << "Новый заказ (Enter — значение по умолчанию).\n";
     printProducts();
@@ -702,7 +693,7 @@ void WarehouseSystem::pickOrder(WarehouseOrder* order) {
 
 void WarehouseSystem::startStocktake() {
     printScenarioTitle("5. Инвентаризация");
-    printClassChain({"WarehouseSystem", "StocktakeSession", "StocktakeItem", "StorageCell", "Product"});
+    std::cout << "WarehouseSystem::startStocktake: вызван.\n";
 
     // Что лежит в ячейках по данным учёта.
     struct CheckLine {
@@ -785,7 +776,7 @@ void WarehouseSystem::startStocktake() {
 
 void WarehouseSystem::createShipment() {
     printScenarioTitle("6. Отгрузка товара");
-    printClassChain({"WarehouseSystem", "WarehouseOrder", "Shipment", "DeliveryNote", "ShipmentItem", "GoodsBatch", "BufferZone"});
+    std::cout << "WarehouseSystem::createShipment: вызван.\n";
 
     std::vector<WarehouseOrder*> candidates;
     int defaultNumber = 0;
@@ -921,7 +912,7 @@ void WarehouseSystem::createShipment() {
 
 void WarehouseSystem::showNotifications() {
     printScenarioTitle("7. Уведомления");
-    printClassChain({"WarehouseSystem", "Notification"});
+    std::cout << "WarehouseSystem::showNotifications: вызван.\n";
     if (notifications_.empty()) {
         std::cout << "Уведомлений пока нет.\n";
         return;

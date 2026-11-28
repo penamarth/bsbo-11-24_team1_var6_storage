@@ -53,7 +53,6 @@ private:
     void cancelOrder(WarehouseOrder* order);
 
     // Вывод на экран.
-    void printClassChain(const std::vector<std::string>& chain) const;
     void printMethodsHeader() const;
     void printProducts() const;
 

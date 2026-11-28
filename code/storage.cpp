@@ -335,6 +335,7 @@ std::string BufferZone::getTitle() const {
 const std::string& BufferZone::getName() const { return name_; }
 
 StorageCell* StorageCell::findCell(double volume, bool emptyOnly) {
+    std::cout << "StorageCell::findCell [" << address_ << "]: вызван.\n";
     if (emptyOnly && (!batches_.empty() || reservedVolume_ > kEpsilon)) return nullptr;
     return hasSpace(volume) ? this : nullptr;
 }
@@ -344,6 +345,7 @@ void LocationGroup::addLocation(std::unique_ptr<StorageLocation> location) {
     if (location) children_.push_back(std::move(location));
 }
 StorageCell* LocationGroup::findCell(double volume, bool emptyOnly) {
+    std::cout << "LocationGroup::findCell [" << title_ << "]: вызван.\n";
     for (const auto& child : children_) {
         if (auto* cell = child->findCell(volume, emptyOnly)) return cell;
     }
@@ -372,7 +374,7 @@ bool LocationGroup::removeBatch(GoodsBatch* batch) {
     return false;
 }
 void LocationGroup::inventory() const {
-    std::cout << title_ << "\n";
+    std::cout << "LocationGroup::inventory [" << title_ << "]: вызван.\n";
     for (const auto& child : children_) child->inventory();
 }
 std::string LocationGroup::getTitle() const { return title_; }
@@ -418,6 +420,7 @@ void Warehouse::addCabinet(std::unique_ptr<StorageCabinet> cabinet) {
 }
 
 StorageCell* Warehouse::findFreeCell(double volume) const {
+    std::cout << "Warehouse::findFreeCell: вызван.\n";
     for (bool emptyOnly : {true, false}) {
         for (const auto& cabinet : cabinets_) {
             if (auto* cell = cabinet->findCell(volume, emptyOnly)) return cell;
@@ -432,6 +435,7 @@ bool Warehouse::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
 }
 
 bool Warehouse::stage(const std::shared_ptr<GoodsBatch>& batch, int quantity) {
+    std::cout << "Warehouse::stage: вызван.\n";
     if (!batch || quantity < 0) return false;
 
     const bool inZone = isShipping(*batch);
@@ -477,6 +481,7 @@ BatchView snapshot(const GoodsBatch& batch) {
 double BatchView::getVolume() const { return quantity * product->getUnitVolume(); }
 
 std::vector<BatchView> Warehouse::findBatches(const Product& product) const {
+    std::cout << "Warehouse::findBatches: вызван.\n";
     std::vector<BatchView> result;
     for (auto* cell : getAllCells())
         for (const auto& batch : cell->getBatches())
@@ -492,6 +497,7 @@ std::vector<BatchView> Warehouse::waiting() const {
 }
 
 bool Warehouse::putAway(int id, const std::string& address, int quantity, int newId) {
+    std::cout << "Warehouse::putAway: вызван.\n";
     auto* cell = resolve(address);
     for (auto batch : receiving_->getBatches()) {
         if (batch->id != id) continue;
@@ -538,6 +544,7 @@ CellView describe(const StorageCell& cell) {
 }
 
 std::optional<CellView> Warehouse::suggestCell(double volume) const {
+    std::cout << "Warehouse::suggestCell: вызван.\n";
     if (auto* cell = findFreeCell(volume)) return describe(*cell);
     return std::nullopt;
 }
@@ -551,10 +558,12 @@ StorageCell* Warehouse::resolve(const std::string& address) const {
     return nullptr;
 }
 bool Warehouse::reserve(const std::string& address, double volume) {
+    std::cout << "Warehouse::reserve: вызван.\n";
     auto* cell = resolve(address);
     return cell && cell->reserveSpace(volume);
 }
 void Warehouse::release(const std::string& address, double volume) {
+    std::cout << "Warehouse::release: вызван.\n";
     if (auto* cell = resolve(address)) cell->releaseSpace(volume);
 }
 bool Warehouse::placeAt(const std::string& address, const std::shared_ptr<GoodsBatch>& batch) {
@@ -562,6 +571,7 @@ bool Warehouse::placeAt(const std::string& address, const std::shared_ptr<GoodsB
     return cell && cell->placeBatch(batch);
 }
 bool Warehouse::reconcile(const std::string& address, int batchId, int actual) {
+    std::cout << "Warehouse::reconcile: вызван.\n";
     auto* cell = resolve(address);
     if (!cell || actual < 0) return false;
     const auto& batches = cell->getBatches();
@@ -576,6 +586,7 @@ bool Warehouse::reconcile(const std::string& address, int batchId, int actual) {
     return true;
 }
 bool Warehouse::pick(int batchId, int quantity) {
+    std::cout << "Warehouse::pick: вызван.\n";
     for (auto* cell : getAllCells()) {
         for (auto batch : cell->getBatches()) {
             if (batch->id != batchId) continue;
