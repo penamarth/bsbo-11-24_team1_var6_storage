@@ -222,7 +222,8 @@ void WarehouseSystem::showWarehouseStructure() const {
     for (const auto& order : orders_) {
         if (order->getStatus() == OrderStatus::Shipped) continue;
         for (const auto& item : order->getItems()) {
-            const int inZone = item->getPickedBatch() ? item->getPickedBatch()->quantity : 0;
+            const auto& batch = item->getPickedBatch();
+            const int inZone = batch && warehouse_->isShipping(*batch) ? batch->quantity : 0;
             const int notInZone = item->getPickedQuantity() - inZone;
             if (notInZone <= 0) continue;
             if (!header) {
@@ -400,7 +401,6 @@ void WarehouseSystem::receiveDelivery() {
             continue;
         }
         if (difference != 0) {
-            note->setStatus(DeliveryNoteStatus::Discrepancy);   // запись о расхождении
             addNotification(note->createNotification(
                 nextId_++, "расхождение по «" + product->getName() + "»: ожидалось " +
                     std::to_string(item->getExpectedQuantity()) + ", получено " +
@@ -422,9 +422,8 @@ void WarehouseSystem::receiveDelivery() {
         }
     }
 
-    // Все позиции обработаны — накладная завершена.
     const bool quantityOk = note->checkQuantity();
-    note->setStatus(DeliveryNoteStatus::Completed);
+    note->setStatus(quantityOk ? DeliveryNoteStatus::Completed : DeliveryNoteStatus::Discrepancy);
     if (quantityOk) {
         delivery->accept();
         addNotification(note->createNotification(nextId_++, "принята", "Оператор"));
@@ -851,45 +850,37 @@ void WarehouseSystem::createShipment() {
     }
     const std::shared_ptr<DeliveryNote>& note = shipment->getDeliveryNote();
 
-    bool allInZone = true;
+    bool allPrepared = true;
+    bool hasDiscrepancy = false;
     for (std::size_t index = 0; index < order->getItems().size(); ++index) {
         OrderItem* orderItem = order->getItems()[index].get();
         Product* product = orderItem->getProduct();
         const int picked = orderItem->getPickedQuantity();
 
-        // Собранный товар оформляется партией (или дополняется, если заказ дособирали).
-        std::shared_ptr<GoodsBatch> batch = orderItem->getPickedBatch();
-        if (!batch) {
-            batch = std::make_shared<GoodsBatch>(nextId_++, *product, picked);
-            batch->reserveQuantity(picked);
-            orderItem->setPickedBatch(batch);
-        } else if (batch->quantity < picked) {
-            const int added = picked - batch->quantity;
-            batch->changeQuantity(picked);
-            batch->reserveQuantity(added);
-        }
-
         // Кладовщик переносит товар в зону отгрузки и вводит фактическое количество.
         const int brought = readInt("Кладовщик: перенесено в зону отгрузки «" + product->getName() +
                                     "», шт. (меньше — брак)", 0, picked, picked);
         if (brought < picked) {
+            hasDiscrepancy = true;
             const int missing = picked - brought;
-            batch->decreaseQuantity(missing, true);   // повреждённый товар списывается
             orderItem->cancelPick(missing);
             addNotification("Заказ #" + std::to_string(order->getId()) + ": при отгрузке «" + product->getName() +
                             "» обнаружено " + std::to_string(missing) + " шт. брака, нужно дособрать",
                             "Отгрузка", "Оператор");
         }
 
-        if (batch->quantity == 0) {
-            warehouse_->removeBatch(batch.get());
-        } else if (!warehouse_->isShipping(*batch) && batch->getVolume() > warehouse_->shippingCapacity()) {
-            // Крупный заказ больше всей зоны — его грузят в транспорт сразу.
+        auto batch = orderItem->getPickedBatch();
+        if (!batch && brought > 0) {
+            batch = std::make_shared<GoodsBatch>(nextId_++, *product, brought);
+            batch->reserveQuantity(brought);
+            orderItem->setPickedBatch(batch);
+        }
+        if (batch && !warehouse_->stage(batch, brought)) {
+            allPrepared = false;
+            addNotification("В зоне отгрузки нет места для «" + product->getName() + "»", "Отгрузка", "Оператор");
+        } else if (batch && brought > 0 && !warehouse_->isShipping(*batch)) {
             std::cout << "WarehouseSystem::createShipment: «" << product->getName()
                       << "» больше зоны отгрузки, грузится сразу в транспорт.\n";
-        } else if (!warehouse_->isShipping(*batch) && !warehouse_->stage(batch)) {
-            allInZone = false;
-            addNotification("В зоне отгрузки нет места для «" + product->getName() + "»", "Отгрузка", "Оператор");
         }
 
         shipment->getItems()[index]->setActualQuantity(brought);
@@ -897,19 +888,8 @@ void WarehouseSystem::createShipment() {
     }
 
     bool shipped = false;
-    if (!allInZone) {
-        std::cout << "WarehouseSystem::createShipment: не весь товар в зоне отгрузки — "
-                     "сначала отгрузите или подтвердите другие заказы.\n";
-    } else if (shipment->checkReadiness()) {
-        const bool confirmed =
-            readInt("Оператор: товар и документы проверены, подтвердить отгрузку? 1 — да, 2 — нет", 1, 2, 1) == 1;
-        if (confirmed) {
-            shipped = shipment->dispatch(*warehouse_);
-            addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
-        } else {
-            std::cout << "WarehouseSystem::createShipment: отгрузка не подтверждена, товар остаётся в зоне отгрузки.\n";
-        }
-    } else {
+    const bool ready = shipment->checkReadiness(allPrepared);
+    if (hasDiscrepancy) {
         // Расхождение: запись о нём и дополнительная проверка — заказ возвращается на комплектацию.
         note->setStatus(DeliveryNoteStatus::Discrepancy);
         for (const auto& item : shipment->getItems()) {
@@ -918,6 +898,18 @@ void WarehouseSystem::createShipment() {
         order->startPicking();
         std::cout << "WarehouseSystem::createShipment: заказ возвращён на комплектацию (пункт 4), "
                      "собранный товар ждёт в зоне отгрузки.\n";
+    } else if (!allPrepared) {
+        std::cout << "WarehouseSystem::createShipment: не весь товар в зоне отгрузки — "
+                     "сначала отгрузите или подтвердите другие заказы.\n";
+    } else if (ready) {
+        const bool confirmed =
+            readInt("Оператор: товар и документы проверены, подтвердить отгрузку? 1 — да, 2 — нет", 1, 2, 1) == 1;
+        if (confirmed) {
+            shipped = shipment->dispatch(*warehouse_);
+            addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
+        } else {
+            std::cout << "WarehouseSystem::createShipment: отгрузка не подтверждена, товар остаётся в зоне отгрузки.\n";
+        }
     }
     note->printInfo();
     shipment->printInfo();

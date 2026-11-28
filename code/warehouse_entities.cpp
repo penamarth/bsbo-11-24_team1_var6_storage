@@ -524,8 +524,8 @@ ShipmentItem* Shipment::addItem(std::unique_ptr<ShipmentItem> item) {
     return result;
 }
 
-bool Shipment::checkReadiness() {
-    bool result = !items_.empty() && warehouseOrder_->getStatus() == OrderStatus::Completed;
+bool Shipment::checkReadiness(bool allPrepared) {
+    bool result = allPrepared && !items_.empty() && warehouseOrder_->getStatus() == OrderStatus::Completed;
     for (const auto& item : items_) {
         if (!item->isCorrect()) result = false;
     }

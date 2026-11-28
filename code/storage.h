@@ -178,7 +178,7 @@ public:
     void release(const std::string& address, double volume);
     bool placeAt(const std::string& address, const std::shared_ptr<GoodsBatch>& batch);
     bool receive(const std::shared_ptr<GoodsBatch>& batch) { return receiving_->placeBatch(batch); }
-    bool stage(const std::shared_ptr<GoodsBatch>& batch) { return shipping_->placeBatch(batch); }
+    bool stage(const std::shared_ptr<GoodsBatch>& batch, int quantity);
     bool isReceiving(const GoodsBatch& batch) const { return batch.location == receiving_.get(); }
     bool isShipping(const GoodsBatch& batch) const { return batch.location == shipping_.get(); }
     std::vector<BatchView> waiting() const;

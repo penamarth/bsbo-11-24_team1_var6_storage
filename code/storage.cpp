@@ -431,6 +431,30 @@ bool Warehouse::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
     return cell && cell->placeBatch(batch);
 }
 
+bool Warehouse::stage(const std::shared_ptr<GoodsBatch>& batch, int quantity) {
+    if (!batch || quantity < 0) return false;
+
+    const bool inZone = isShipping(*batch);
+    const double unitVolume = batch->getUnitVolume();
+    const bool direct = quantity * unitVolume > shippingCapacity() + kEpsilon;
+    const int added = quantity - batch->quantity;
+    if (quantity == 0 || direct) {
+        if (inZone) shipping_->removeBatch(batch.get());
+    } else {
+        // Для уже размещённой партии место нужно только на добавляемые единицы.
+        const int unitsToFit = inZone ? added : quantity;
+        if (unitsToFit > 0 && !shipping_->hasSpace(unitsToFit * unitVolume)) return false;
+    }
+
+    if (added > 0) {
+        batch->changeQuantity(quantity);
+        batch->reserveQuantity(added);
+    } else if (added < 0) {
+        batch->decreaseQuantity(-added, true);
+    }
+    return quantity == 0 || direct || inZone || shipping_->placeBatch(batch);
+}
+
 bool Warehouse::removeBatch(GoodsBatch* batch) {
     if (!batch) return false;
     if (isReceiving(*batch)) return receiving_->removeBatch(batch);

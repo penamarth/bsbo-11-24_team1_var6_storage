@@ -255,7 +255,7 @@ public:
     Shipment(int id, WarehouseOrder* warehouseOrder);
 
     ShipmentItem* addItem(std::unique_ptr<ShipmentItem> item);
-    bool checkReadiness();
+    bool checkReadiness(bool allPrepared);
     bool dispatch(Warehouse& warehouse);
     void printInfo() const;
 
