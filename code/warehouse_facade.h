@@ -1,4 +1,5 @@
 #pragma once
+#include "console_io.h"
 
 #include "warehouse_entities.h"
 
@@ -6,11 +7,15 @@
 #include <string>
 #include <vector>
 
+#include "product_catalog.h"
+
 struct OrderChoice { int id; bool picking; std::string description; };
 
-class WarehouseSystem {
+class WarehouseFacade {
 public:
-    WarehouseSystem();
+    WarehouseFacade(ConsoleIO& console, const ProductCatalog& catalog, int id, std::string name, std::string address, bool seed = false);
+    bool acceptTransfer(const std::string& sku, int quantity);
+    bool sendTo(WarehouseFacade& target, const std::string& sku, int quantity);
 
     std::string warehouseTitle() const { return warehouse_->getName() + ", " + warehouse_->getAddress(); }
     auto expectedCount() const { return getExpectedNotes().size(); }
@@ -18,7 +23,6 @@ public:
     auto orderCount(bool picking) const {
         return getOrdersWithStatus(picking ? OrderStatus::Picking : OrderStatus::Completed).size();
     }
-    bool inputClosed() const { return inputClosed_; }
     std::vector<OrderChoice> openOrders() const;
     void continueOrder(int id, bool cancel);
     // Методы из диаграммы классов.
@@ -35,14 +39,6 @@ public:
     void showNotifications();
 
     void printStatusBar() const;
-
-    bool readLine(std::string& line);
-
-    int readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue);
-
-    void waitForEnter();
-
-    void printScenarioTitle(const std::string& title) const;
 
     int countUnreadNotifications() const;
 
@@ -69,7 +65,7 @@ private:
     std::vector<WarehouseOrder*> getOrdersWithStatus(OrderStatus status) const;
 
     std::unique_ptr<Warehouse> warehouse_;
-    std::vector<std::unique_ptr<Product>> products_;
+    const ProductCatalog& catalog_;
     std::vector<std::shared_ptr<DeliveryNote>> deliveryNotes_;
     std::vector<std::shared_ptr<Delivery>> deliveries_;
     std::vector<std::unique_ptr<WarehouseOrder>> orders_;
@@ -77,11 +73,16 @@ private:
     std::vector<std::unique_ptr<Shipment>> shipments_;
     std::vector<std::unique_ptr<Notification>> notifications_;
 
-    bool inputClosed_ = false;   // ввод закончился (Ctrl+D / конец файла)
+    ConsoleIO& console_;
     int nextId_ = 100;
     int deliveryCounter_ = 0;
     int orderCounter_ = 0;
     int shipmentCounter_ = 0;
     int outgoingCounter_ = 0;
     int stocktakeCounter_ = 0;
+};
+
+class TransferFacade {
+public:
+    bool transfer(WarehouseFacade& from, WarehouseFacade& to, const std::string& sku, int quantity);
 };

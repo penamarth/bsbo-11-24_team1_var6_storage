@@ -35,11 +35,11 @@ public:
     Product* const product;
     std::string locationTitle() const;
 private:
-    friend class BatchLocation;
+    friend class BatchHolder;
     friend class StorageCell;
     friend class BufferZone;
     friend class Warehouse;
-    class BatchLocation* location = nullptr;
+    class BatchHolder* location = nullptr;
 public:
     BatchStatus status = BatchStatus::Received;
 
@@ -51,6 +51,14 @@ public:
     virtual ~StorageLocation() = default;
     virtual StorageCell* findCell(double volume, bool emptyOnly) = 0;
     virtual void collectCells(std::vector<StorageCell*>& cells) = 0;
+    virtual double getAvailableVolume() const = 0;
+    virtual void inventory() const = 0;
+
+};
+
+class BatchHolder {
+public:
+    virtual ~BatchHolder() = default;
     virtual bool hasSpace(double volume) const = 0;
     virtual double getAvailableVolume() const = 0;
     virtual bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) = 0;
@@ -58,11 +66,7 @@ public:
     virtual void inventory() const = 0;
     virtual std::string getTitle() const = 0;
 
-};
-
-class BatchLocation : public StorageLocation {
-public:
-    BatchLocation(int id, double capacity);
+    BatchHolder(int id, double capacity);
     // Геттеры ничего не печатают — они нужны для строки состояния меню.
     int getId() const;
     double getCapacity() const;
@@ -79,7 +83,7 @@ protected:
     std::vector<std::shared_ptr<GoodsBatch>> batches_;
 };
 
-class StorageCell final : public BatchLocation {
+class StorageCell final : public BatchHolder, public StorageLocation {
 public:
     StorageCell(int id, std::string address, double capacity);
 
@@ -105,7 +109,7 @@ private:
     double reservedVolume_ = 0.0;
 };
 
-class BufferZone final : public BatchLocation {
+class BufferZone final : public BatchHolder {
 public:
     BufferZone(int id, std::string name, double capacity);
 
@@ -116,8 +120,6 @@ public:
     void inventory() const override;
     std::string getTitle() const override;
 
-    StorageCell* findCell(double, bool) override { return nullptr; }
-    void collectCells(std::vector<StorageCell*>&) override {}
     const std::string& getName() const;
 
 private:
@@ -130,12 +132,8 @@ public:
     void addLocation(std::unique_ptr<StorageLocation> location);
     StorageCell* findCell(double volume, bool emptyOnly) override;
     void collectCells(std::vector<StorageCell*>& cells) override;
-    bool hasSpace(double volume) const override;
     double getAvailableVolume() const override;
-    bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) override;
-    bool removeBatch(GoodsBatch* batch) override;
     void inventory() const override;
-    std::string getTitle() const override;
 private:
     std::string title_;
     std::vector<std::unique_ptr<StorageLocation>> children_;
@@ -197,13 +195,12 @@ public:
     const std::string& getName() const;
     const std::string& getAddress() const;
 private:
-    void addCabinet(std::unique_ptr<StorageCabinet> cabinet);
     StorageCell* findFreeCell(double volume) const;
     StorageCell* resolve(const std::string& address) const;
     std::vector<StorageCell*> getAllCells() const;
     int id_;
     std::string name_;
     std::string address_;
-    std::vector<std::unique_ptr<StorageCabinet>> cabinets_;
+    std::unique_ptr<LocationGroup> layout_ = std::make_unique<LocationGroup>("склад");
     std::unique_ptr<BufferZone> receiving_, shipping_;
 };

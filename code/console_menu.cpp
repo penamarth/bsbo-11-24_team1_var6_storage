@@ -1,5 +1,5 @@
 #include "console_menu.h"
-#include "warehouse_system.h"
+#include "warehouse_facade.h"
 #include <iostream>
 
 namespace {
@@ -35,7 +35,7 @@ void ConsoleMenu::printMenu() const {
     if (ready > 0) std::cout << "   (готово заказов: " << ready << ")";
     std::cout << "\n 7. Показать уведомления";
     if (unread > 0) std::cout << "   (новых: " << unread << ")";
-    std::cout << "\n 8. Выход\n";
+    std::cout << "\n 8. Выход\n 9. Переместить товар в филиал\n";
     std::cout << kThinLine << "\n";
 
     if (!menuMessage_.empty()) {
@@ -44,21 +44,21 @@ void ConsoleMenu::printMenu() const {
 }
 
 int ConsoleMenu::readMenuChoice() {
-    std::cout << "Введите номер пункта (1–8) и нажмите Enter: ";
+    std::cout << "Введите номер пункта (1–9) и нажмите Enter: ";
     std::string line;
-    if (!system_.readLine(line)) {
+    if (!console_.readLine(line)) {
         return 8;
     }
-    if (line.size() == 1 && line[0] >= '1' && line[0] <= '8') {
+    if (line.size() == 1 && line[0] >= '1' && line[0] <= '9') {
         return line[0] - '0';
     }
-    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 1 до 8."
-                                : "Пункта «" + line + "» нет. Выберите пункт от 1 до 8.";
+    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 1 до 9."
+                                : "Пункта «" + line + "» нет. Выберите пункт от 1 до 9.";
     return 0;
 }
 
 void ConsoleMenu::runMenu() {
-    while (!system_.inputClosed()) {
+    while (!console_.inputClosed()) {
         printMenu();
         menuMessage_.clear();
         const int choice = readMenuChoice();
@@ -71,24 +71,25 @@ void ConsoleMenu::runMenu() {
             case 5: system_.startStocktake(); break;
             case 6: system_.createShipment(); break;
             case 7: system_.showNotifications(); break;
+            case 9: transferMenu(); break;
             case 8:
                 std::cout << "\nРабота завершена. До свидания!\n";
                 return;
             default:
                 continue;   // ошибка ввода — сообщение покажется под меню
         }
-        system_.waitForEnter();
+        console_.waitForEnter();
     }
 }
 
 void ConsoleMenu::deliveryMenu() {
-    system_.printScenarioTitle("2. Подготовка и приёмка товара");
+    console_.printScenarioTitle("2. Подготовка и приёмка товара");
     const std::size_t expected = system_.expectedCount();
     std::cout << "  1. Зарегистрировать поставку (оператор)\n";
     std::cout << "  2. Принять поставку (кладовщик)   [ожидается: " << expected << "]\n";
     std::cout << "  3. Проверить сроки поставок\n";
     std::cout << "  4. Отменить поставку\n";
-    const int choice = system_.readInt("Что делаем", 1, 4, expected > 0 ? 2 : 1);
+    const int choice = console_.readInt("Что делаем", 1, 4, expected > 0 ? 2 : 1);
     std::cout << "\n";
 
     if (choice == 1) system_.registerDelivery();
@@ -98,7 +99,7 @@ void ConsoleMenu::deliveryMenu() {
 }
 
 void ConsoleMenu::orderMenu() {
-    system_.printScenarioTitle("4. Создание и комплектация заказа");
+    console_.printScenarioTitle("4. Создание и комплектация заказа");
 
     auto open = system_.openOrders();
     if (open.empty()) {
@@ -108,7 +109,7 @@ void ConsoleMenu::orderMenu() {
     std::cout << "  1. Создать новый заказ\n";
     for (std::size_t i = 0; i < open.size(); ++i)
         std::cout << "  " << i + 2 << ". " << open[i].description << "\n";
-    const int choice = system_.readInt("Что делаем", 1, static_cast<int>(open.size()) + 1, 1);
+    const int choice = console_.readInt("Что делаем", 1, static_cast<int>(open.size()) + 1, 1);
     if (choice == 1) {
         std::cout << "\n";
         system_.createOrder();
@@ -118,9 +119,9 @@ void ConsoleMenu::orderMenu() {
     const auto& order = open[static_cast<std::size_t>(choice - 2)];
     bool cancel = false;
     if (order.picking) {
-        cancel = system_.readInt("1 — дособрать заказ, 2 — отменить заказ", 1, 2, 1) == 2;
+        cancel = console_.readInt("1 — дособрать заказ, 2 — отменить заказ", 1, 2, 1) == 2;
     } else {
-        cancel = system_.readInt("Заказ уже собран. Отменить его? 1 — да, 2 — нет", 1, 2, 2) == 1;
+        cancel = console_.readInt("Заказ уже собран. Отменить его? 1 — да, 2 — нет", 1, 2, 2) == 1;
         if (!cancel) return;
     }
     std::cout << "\n";
@@ -129,4 +130,19 @@ void ConsoleMenu::orderMenu() {
         return;
     }
     system_.continueOrder(order.id, false);
+}
+
+void ConsoleMenu::transferMenu() {
+    std::cout << "Артикул для передачи в филиал (Enter = MLK-001): ";
+    std::string sku;
+    if (!console_.readLine(sku)) return;
+    if (sku.empty()) sku = "MLK-001";
+    int quantity = console_.readInt("Количество", 1, 1000, 1);
+    if (console_.inputClosed()) return;
+    if (transfers_.transfer(system_, branch_, sku, quantity)) {
+        std::cout << "Передано в зону приёмки филиала: " << sku << ", " << quantity << " шт.\n";
+        branch_.showWarehouseStructure();
+    } else {
+        std::cout << "Передача отклонена. Проверьте артикул, остаток и место в зоне приёмки филиала.\n";
+    }
 }

@@ -1,4 +1,4 @@
-#include "warehouse_system.h"
+#include "warehouse_facade.h"
 #include "console_menu.h"
 
 #ifdef _WIN32
@@ -20,8 +20,12 @@ int main() {
     }
 #endif
 
-    WarehouseSystem system;
-    ConsoleMenu menu(system);
+    ProductCatalog catalog;
+    ConsoleIO console;
+    WarehouseFacade system(console, catalog, 1, "Центральный склад", "ул. Складская, 1", true);
+    WarehouseFacade branch(console, catalog, 2, "Филиал", "ул. Складская, 2");
+    TransferFacade transfers;
+    ConsoleMenu menu(console, system, branch, transfers);
     menu.runMenu();
     return 0;
 }

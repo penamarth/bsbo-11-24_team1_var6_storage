@@ -1,15 +1,22 @@
 #pragma once
 #include <string>
-class WarehouseSystem;
+class ConsoleIO;
+class WarehouseFacade;
+class TransferFacade;
 class ConsoleMenu {
 public:
-    explicit ConsoleMenu(WarehouseSystem& system) : system_(system) {}
+    ConsoleMenu(ConsoleIO& console, WarehouseFacade& system, WarehouseFacade& branch, TransferFacade& transfers)
+        : console_(console), system_(system), branch_(branch), transfers_(transfers) {}
     void runMenu();
 private:
     void printMenu() const;
     int readMenuChoice();
     void deliveryMenu();
     void orderMenu();
-    WarehouseSystem& system_;
+    void transferMenu();
+    ConsoleIO& console_;
+    WarehouseFacade& system_;
+    WarehouseFacade& branch_;
+    TransferFacade& transfers_;
     std::string menuMessage_;
 };
