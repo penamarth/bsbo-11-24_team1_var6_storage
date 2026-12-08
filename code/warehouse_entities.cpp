@@ -365,8 +365,8 @@ OrderStatus WarehouseOrder::getStatus() const { return status_; }
 
 // StocktakeItem
 
-StocktakeItem::StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity)
-    : id_(id), expectedQuantity_(expectedQuantity), product_(product), address_(address) {
+StocktakeItem::StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity, int batchId)
+    : id_(id), expectedQuantity_(expectedQuantity), batchId_(batchId), product_(product), address_(address) {
     std::cout << "StocktakeItem::StocktakeItem: позиция создана, ячейка " << address_
               << ", товар «" << product_->getName() << "», по учёту " << expectedQuantity_ << " шт.\n";
 }
@@ -398,6 +398,18 @@ void StocktakeItem::markForRecheck() {
     status_ = "повторная проверка";
     std::cout << "StocktakeItem::markForRecheck: ячейка " << address_
               << " отмечена для повторной проверки.\n";
+}
+
+void StocktakeItem::excludeMissingBatch() {
+    status_ = "партия выбыла из ячеек";
+    difference_ = 0;
+    std::cout << "StocktakeItem::excludeMissingBatch: партия #" << batchId_
+              << " больше не числится в ячейках; остаток не меняется.\n";
+}
+
+void StocktakeItem::updateSnapshot(const std::string& address, int quantity) {
+    address_ = address;
+    expectedQuantity_ = quantity;
 }
 
 bool StocktakeItem::isChecked() const {

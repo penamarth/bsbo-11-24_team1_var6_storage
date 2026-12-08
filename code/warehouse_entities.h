@@ -188,13 +188,16 @@ private:
 
 class StocktakeItem {
 public:
-    StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity);
+    StocktakeItem(int id, Product* product, const std::string& address, int expectedQuantity, int batchId);
 
     void setActualQuantity(int quantity);
     int calculateDifference();
     bool isCorrect() const;
     void markForRecheck();
     bool isChecked() const;
+    void excludeMissingBatch();
+    void updateSnapshot(const std::string& address, int quantity);
+    int getBatchId() const { return batchId_; }
     std::unique_ptr<Notification> createNotification(int id) const;
     void printInfo() const;
 
@@ -205,6 +208,7 @@ public:
 private:
     int id_;
     int expectedQuantity_;
+    int batchId_;
     int actualQuantity_ = 0;
     int difference_ = 0;
     std::string status_ = "не проверено";
@@ -220,6 +224,9 @@ public:
     void finish();
     StocktakeItem* addItem(std::unique_ptr<StocktakeItem> item);
     bool isComplete() const;
+    bool inProgress() const { return status_ == StocktakeStatus::InProgress; }
+    int getId() const { return id_; }
+    const auto& getItems() const { return items_; }
     void printInfo() const;
 
 private:

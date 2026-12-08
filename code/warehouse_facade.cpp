@@ -645,24 +645,44 @@ void WarehouseFacade::startStocktake() {
     console_.printScenarioTitle("5. Инвентаризация");
     std::cout << "WarehouseFacade::startStocktake: вызван.\n";
 
-    // Что лежит в ячейках по данным учёта.
     struct CheckLine {
         std::string address;
         BatchView batch;
         int actual;
+        StocktakeItem* item = nullptr;
     };
-    std::vector<CheckLine> lines;
+    StocktakeSession* session = !stocktakes_.empty() && stocktakes_.back()->inProgress()
+        ? stocktakes_.back().get() : nullptr;
+    std::vector<CheckLine> snapshot;
     for (const auto& cell : warehouse_->cells()) {
-        for (const auto& batch : cell.batches) lines.push_back({cell.address, batch, batch.quantity});
+        for (const auto& batch : cell.batches) snapshot.push_back({cell.address, batch, batch.quantity});
     }
-    if (lines.empty()) {
-        std::cout << "В ячейках нет товара — проверять нечего.\n";
-        return;
+    std::vector<CheckLine> lines;
+    std::vector<StocktakeItem*> missing;
+    if (session) {
+        std::cout << "Продолжаем инвентаризацию #" << session->getId() << ".\n";
+        for (const auto& item : session->getItems()) {
+            if (item->isChecked()) continue;
+            const auto line = std::find_if(snapshot.begin(), snapshot.end(), [&item](const CheckLine& entry) {
+                return entry.batch.id == item->getBatchId();
+            });
+            if (line == snapshot.end()) missing.push_back(item.get());
+            else {
+                lines.push_back(*line);
+                lines.back().item = item.get();
+            }
+        }
+    } else {
+        lines = std::move(snapshot);
+        if (lines.empty()) {
+            std::cout << "В ячейках нет товара — проверять нечего.\n";
+            return;
+        }
     }
 
     std::cout << "Пересчитайте товар. Enter — совпадает с учётом, -1 — ячейку проверить не удалось.\n"
               << "Недостача списывается, излишек оприходуется.\n";
-    bool saved = false;
+    bool saved = lines.empty();
     while (!saved) {
         for (auto& line : lines) {
             line.actual = console_.readInt("  " + line.address + ", «" + line.batch.product->getName() +
@@ -673,19 +693,25 @@ void WarehouseFacade::startStocktake() {
     }
 
     printMethodsHeader();
-    std::cout << "WarehouseFacade::startStocktake: запуск инвентаризации.\n";
-    auto session = std::make_unique<StocktakeSession>(++stocktakeCounter_);
-    session->start();
+    if (!session) {
+        auto newSession = std::make_unique<StocktakeSession>(++stocktakeCounter_);
+        session = newSession.get();
+        session->start();
+        stocktakes_.push_back(std::move(newSession));
+    }
+    for (auto* item : missing) item->excludeMissingBatch();
 
-    int differences = 0;
-    int skipped = 0;
     for (const auto& line : lines) {
-        StocktakeItem* item = session->addItem(std::make_unique<StocktakeItem>(
-            nextId_++, line.batch.product, line.address, line.batch.quantity));
+        StocktakeItem* item = line.item;
+        if (!item) {
+            item = session->addItem(std::make_unique<StocktakeItem>(
+                nextId_++, line.batch.product, line.address, line.batch.quantity, line.batch.id));
+        } else {
+            item->updateSnapshot(line.address, line.batch.quantity);
+        }
         line.batch.product->printInfo();
         if (line.actual < 0) {
             item->markForRecheck();
-            ++skipped;
             continue;
         }
         item->setActualQuantity(line.actual);
@@ -694,30 +720,29 @@ void WarehouseFacade::startStocktake() {
         if (!warehouse_->reconcile(line.address, line.batch.id, line.actual)) {
             addNotification(item->createNotification(nextId_++));
             item->markForRecheck();
-            ++differences;
-            ++skipped;
             std::cout << "Излишек превышает вместимость: нужен повторный пересчёт.\n";
             continue;
         }
-        ++differences;
         addNotification(item->createNotification(nextId_++));
         std::cout << "WarehouseFacade::startStocktake: " << line.address << " — "
                   << (item->getDifference() < 0 ? "недостача списана" : "излишек оприходован") << ".\n";
     }
 
+    const auto& items = session->getItems();
+    const auto skipped = std::count_if(items.begin(), items.end(), [](const auto& item) { return !item->isChecked(); });
+    const auto differences = std::count_if(items.begin(), items.end(), [](const auto& item) { return item->getDifference() != 0; });
     const bool complete = session->isComplete();
     if (complete) {
         session->finish();
-        addNotification("Инвентаризация #" + std::to_string(stocktakeCounter_) + " завершена, расхождений: " +
+        addNotification("Инвентаризация #" + std::to_string(session->getId()) + " завершена, расхождений: " +
                         std::to_string(differences), "Инвентаризация", "Оператор");
     } else {
-        addNotification("Инвентаризация #" + std::to_string(stocktakeCounter_) +
+        addNotification("Инвентаризация #" + std::to_string(session->getId()) +
                         " не завершена: есть непроверенные ячейки", "Инвентаризация", "Оператор");
     }
     session->printInfo();
-    stocktakes_.push_back(std::move(session));
 
-    std::cout << "\nИтог: позиций " << lines.size() << ", проверено " << lines.size() - skipped
+    std::cout << "\nИтог: позиций " << items.size() << ", проверено " << items.size() - skipped
               << ", расхождений " << differences
               << (complete ? ", инвентаризация завершена.\n" : ", инвентаризация НЕ завершена.\n");
 }
@@ -847,7 +872,9 @@ void WarehouseFacade::createShipment() {
             console_.readInt("Оператор: товар и документы проверены, подтвердить отгрузку? 1 — да, 2 — нет", 1, 2, 1) == 1;
         if (confirmed) {
             shipped = shipment->dispatch(*warehouse_);
-            addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
+            if (shipped) {
+                addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
+            }
         } else {
             std::cout << "WarehouseFacade::createShipment: отгрузка не подтверждена, товар остаётся в зоне отгрузки.\n";
         }
