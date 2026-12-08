@@ -63,20 +63,25 @@ void ConsoleMenu::runMenu() {
         menuMessage_.clear();
         const int choice = readMenuChoice();
 
-        switch (choice) {
-            case 1: system_.showWarehouseStructure(); break;
-            case 2: deliveryMenu(); break;
-            case 3: system_.placeGoods(); break;
-            case 4: orderMenu(); break;
-            case 5: system_.startStocktake(); break;
-            case 6: system_.createShipment(); break;
-            case 7: system_.showNotifications(); break;
-            case 9: transferMenu(); break;
-            case 8:
-                std::cout << "\nРабота завершена. До свидания!\n";
-                return;
-            default:
-                continue;   // ошибка ввода — сообщение покажется под меню
+        try {
+            switch (choice) {
+                case 1: system_.showWarehouseStructure(); break;
+                case 2: deliveryMenu(); break;
+                case 3: system_.placeGoods(); break;
+                case 4: orderMenu(); break;
+                case 5: system_.startStocktake(); break;
+                case 6: system_.createShipment(); break;
+                case 7: system_.showNotifications(); break;
+                case 9: transferMenu(); break;
+                case 8:
+                    std::cout << "\nРабота завершена. До свидания!\n";
+                    return;
+                default:
+                    continue;   // ошибка ввода — сообщение покажется под меню
+            }
+        } catch (const ConsoleIO::EndOfInput&) {
+            std::cout << "\nВвод завершён. Действие без подтверждения не выполнено.\n";
+            return;
         }
         console_.waitForEnter();
     }
@@ -134,11 +139,9 @@ void ConsoleMenu::orderMenu() {
 
 void ConsoleMenu::transferMenu() {
     std::cout << "Артикул для передачи в филиал (Enter = MLK-001): ";
-    std::string sku;
-    if (!console_.readLine(sku)) return;
+    std::string sku = console_.readRequiredLine();
     if (sku.empty()) sku = "MLK-001";
     int quantity = console_.readInt("Количество", 1, 1000, 1);
-    if (console_.inputClosed()) return;
     if (transfers_.transfer(system_, branch_, sku, quantity)) {
         std::cout << "Передано в зону приёмки филиала: " << sku << ", " << quantity << " шт.\n";
         branch_.showWarehouseStructure();

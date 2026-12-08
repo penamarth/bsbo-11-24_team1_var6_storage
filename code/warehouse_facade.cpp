@@ -263,11 +263,8 @@ bool WarehouseFacade::prepareItem(DeliveryNote& note, DeliveryNoteItem* item, st
 void WarehouseFacade::scanProduct(const Product* product) {
     while (true) {
         std::cout << "  Отсканируйте «" << product->getName() << "» — артикул [Enter = " << product->getSku() << "]: ";
-        std::string line;
-        if (!console_.readLine(line) || line.empty() || line == product->getSku()) {
-            if (console_.inputClosed()) std::cout << "\n";
-            return;
-        }
+        const auto line = console_.readRequiredLine();
+        if (line.empty() || line == product->getSku()) return;
         std::cout << "  Ошибка: артикул " << line << " не совпадает с позицией накладной, отсканируйте ещё раз.\n";
     }
 }
@@ -510,52 +507,59 @@ void WarehouseFacade::cancelOrder(WarehouseOrder* order) {
     const std::string orderName = "Заказ #" + std::to_string(order->getId());
     std::cout << "WarehouseFacade::cancelOrder: отмена, " << orderName << ".\n";
 
-    // Уже отобранный товар возвращается на склад через зону приёмки.
-    // Сначала планируем все позиции. При нехватке места заказ сохраняется целиком.
+    // Сначала планируем возврат всех единиц. При нехватке места склад и заказ не меняются.
+    struct ReturnPart { std::string address; int quantity; };
+    struct ReturnLine { OrderItem* item; std::vector<ReturnPart> parts; };
     double zoneFree = warehouse_->receivingFree();
     auto cells = warehouse_->cells();
-    std::vector<std::string> destinations;
-    for (const auto& item : order->getItems()) {
-        const double volume = item->getPickedQuantity() * item->getProduct()->getUnitVolume();
-        std::string address;
-        if (zoneFree + 0.0001 >= volume) {
-            zoneFree -= volume;
-        } else {
-            auto cell = std::find_if(cells.begin(), cells.end(), [volume](const CellView& place) {
-                return place.freeVolume() + 0.0001 >= volume;
-            });
-            if (cell == cells.end()) {
-                std::cout << "Отмена отложена: для возврата недостаточно места. Заказ сохранён.\n";
-                return;
-            }
-            cell->used += volume;
-            address = cell->address;
+    std::vector<ReturnLine> plan;
+    for (const auto& item : order->getItems()) plan.push_back({item.get(), {}});
+    // Сначала крупные единицы: мелкие легче поместить в оставшиеся зазоры.
+    std::stable_sort(plan.begin(), plan.end(), [](const ReturnLine& a, const ReturnLine& b) {
+        return a.item->getProduct()->getUnitVolume() > b.item->getProduct()->getUnitVolume();
+    });
+    for (auto& line : plan) {
+        const double unit = line.item->getProduct()->getUnitVolume();
+        int left = line.item->getPickedQuantity();
+        const auto allocate = [&](const std::string& address, double free) {
+            const int fit = std::min(left, static_cast<int>((std::max(0.0, free) + 0.0001) / unit));
+            if (fit > 0) line.parts.push_back({address, fit});
+            left -= fit;
+            return fit * unit;
+        };
+        zoneFree -= allocate("", zoneFree);
+        for (auto& cell : cells) {
+            if (left == 0) break;
+            cell.used += allocate(cell.address, cell.freeVolume());
         }
-        destinations.push_back(address);
+        if (left > 0) {
+            std::cout << "Отмена отложена: для возврата недостаточно места. Заказ сохранён.\n";
+            return;
+        }
     }
-    std::size_t index = 0;
-    int returned = 0;
-    for (const auto& item : order->getItems()) {
-        const auto& address = destinations[index++];
-        const int picked = item->getPickedQuantity();
-        if (picked == 0) continue;
-        Product* product = item->getProduct();
 
-        // Если товар уже перенесли в зону отгрузки, забираем его оттуда.
-        const std::shared_ptr<GoodsBatch>& pickedBatch = item->getPickedBatch();
+    int returned = 0;
+    for (const auto& line : plan) {
+        const auto& pickedBatch = line.item->getPickedBatch();
         if (pickedBatch && pickedBatch->quantity > 0) {
             warehouse_->removeBatch(pickedBatch.get());
             pickedBatch->decreaseQuantity(pickedBatch->quantity, true);
         }
-        auto batch = std::make_shared<GoodsBatch>(nextId_++, *product, picked);
-        if (address.empty()) warehouse_->receive(batch);
-        else warehouse_->placeAt(address, batch);
-        returned += picked;
+        for (const auto& part : line.parts) {
+            auto batch = std::make_shared<GoodsBatch>(nextId_++, *line.item->getProduct(), part.quantity);
+            if (part.address.empty()) warehouse_->receive(batch);
+            else warehouse_->placeAt(part.address, batch);
+            returned += part.quantity;
+        }
     }
 
     shipments_.erase(std::remove_if(shipments_.begin(), shipments_.end(),
-        [order](const std::unique_ptr<Shipment>& shipment) { return shipment->getOrder() == order; }),
-        shipments_.end());
+        [&](const std::unique_ptr<Shipment>& shipment) {
+            if (shipment->getOrder() != order) return false;
+            const auto& note = shipment->getDeliveryNote();
+            deliveryNotes_.erase(std::remove(deliveryNotes_.begin(), deliveryNotes_.end(), note), deliveryNotes_.end());
+            return true;
+        }), shipments_.end());
     orders_.erase(std::remove_if(orders_.begin(), orders_.end(),
         [order](const std::unique_ptr<WarehouseOrder>& item) { return item.get() == order; }), orders_.end());
     addNotification(orderName + " отменён, возвращено на склад " + std::to_string(returned) + " шт.",
@@ -791,6 +795,23 @@ void WarehouseFacade::createShipment() {
         return;
     }
 
+    // Сначала считываем факты всех позиций. Обрыв ввода не меняет партии и накладную.
+    std::vector<int> actuals;
+    double actualVolume = 0.0;
+    double alreadyStaged = 0.0;
+    bool hasDiscrepancy = false;
+    for (const auto& item : order->getItems()) {
+        const int picked = item->getPickedQuantity();
+        const auto* product = item->getProduct();
+        const int actual = console_.readInt("Кладовщик: подготовлено к отправке «" + product->getName() +
+                                          "», шт. (меньше — брак)", 0, picked, picked);
+        actuals.push_back(actual);
+        actualVolume += actual * product->getUnitVolume();
+        hasDiscrepancy = hasDiscrepancy || actual < picked;
+        const auto& batch = item->getPickedBatch();
+        if (batch && warehouse_->isShipping(*batch)) alreadyStaged += batch->getVolume();
+    }
+
     // У заказа одна отгрузка: если её уже оформляли, но не подтвердили — продолжаем её.
     Shipment* shipment = nullptr;
     for (const auto& existing : shipments_) {
@@ -816,41 +837,43 @@ void WarehouseFacade::createShipment() {
     }
     const std::shared_ptr<DeliveryNote>& note = shipment->getDeliveryNote();
 
-    bool allPrepared = true;
-    bool hasDiscrepancy = false;
-    for (std::size_t index = 0; index < order->getItems().size(); ++index) {
-        OrderItem* orderItem = order->getItems()[index].get();
-        Product* product = orderItem->getProduct();
-        const int picked = orderItem->getPickedQuantity();
-
-        // Кладовщик переносит товар в зону отгрузки и вводит фактическое количество.
-        const int brought = console_.readInt("Кладовщик: перенесено в зону отгрузки «" + product->getName() +
-                                    "», шт. (меньше — брак)", 0, picked, picked);
-        if (brought < picked) {
-            hasDiscrepancy = true;
-            const int missing = picked - brought;
-            orderItem->cancelPick(missing);
-            addNotification("Заказ #" + std::to_string(order->getId()) + ": при отгрузке «" + product->getName() +
+    const bool direct = warehouse_->needsDirectLoading(actualVolume);
+    bool allPrepared = warehouse_->canStageShipment(actualVolume, alreadyStaged);
+    // Сначала применяем уменьшения уже размещённых партий, чтобы освободить объём.
+    for (std::size_t index = 0; index < actuals.size(); ++index) {
+        auto* item = order->getItems()[index].get();
+        const int brought = actuals[index];
+        const int missing = item->getPickedQuantity() - brought;
+        if (missing > 0) {
+            item->cancelPick(missing);
+            addNotification(orderName + ": при отгрузке «" + item->getProduct()->getName() +
                             "» обнаружено " + std::to_string(missing) + " шт. брака, нужно дособрать",
                             "Отгрузка", "Оператор");
         }
-
-        auto batch = orderItem->getPickedBatch();
-        if (!batch && brought > 0) {
-            batch = std::make_shared<GoodsBatch>(nextId_++, *product, brought);
-            batch->reserveQuantity(brought);
-            orderItem->setPickedBatch(batch);
-        }
-        if (batch && !warehouse_->stage(batch, brought)) {
-            allPrepared = false;
-            addNotification("В зоне отгрузки нет места для «" + product->getName() + "»", "Отгрузка", "Оператор");
-        } else if (batch && brought > 0 && !warehouse_->isShipping(*batch)) {
-            std::cout << "WarehouseFacade::createShipment: «" << product->getName()
-                      << "» больше зоны отгрузки, грузится сразу в транспорт.\n";
-        }
-
+        const auto& batch = item->getPickedBatch();
+        if (batch && brought < batch->quantity) warehouse_->stage(batch, brought);
         shipment->getItems()[index]->setActualQuantity(brought);
         note->getItems()[index]->setActualQuantity(brought);
+    }
+
+    // При нехватке места не занимаем буфер частью нового заказа. Прямая загрузка
+    // не меняет местоположение товара до подтверждения оператора.
+    if (allPrepared && !direct) {
+        for (std::size_t index = 0; index < actuals.size(); ++index) {
+            const int brought = actuals[index];
+            if (brought == 0) continue;
+            auto* item = order->getItems()[index].get();
+            auto batch = item->getPickedBatch();
+            if (!batch) {
+                batch = std::make_shared<GoodsBatch>(nextId_++, *item->getProduct(), brought);
+                batch->reserveQuantity(brought);
+            }
+            if (warehouse_->stage(batch, brought)) {
+                if (!item->getPickedBatch()) item->setPickedBatch(batch);
+            } else {
+                allPrepared = false;
+            }
+        }
     }
 
     bool shipped = false;
@@ -863,11 +886,14 @@ void WarehouseFacade::createShipment() {
         }
         order->startPicking();
         std::cout << "WarehouseFacade::createShipment: заказ возвращён на комплектацию (пункт 4), "
-                     "собранный товар ждёт в зоне отгрузки.\n";
+                     "годный товар остаётся на складе.\n";
     } else if (!allPrepared) {
-        std::cout << "WarehouseFacade::createShipment: не весь товар в зоне отгрузки — "
-                     "сначала отгрузите или подтвердите другие заказы.\n";
+        const std::string reason = direct ? "прямая загрузка недоступна: зона занята другим заказом"
+                                          : "в зоне отгрузки нет места для всего заказа";
+        std::cout << "Отгрузка отложена: " << reason << ".\n";
+        addNotification(orderName + ": " + reason, "Отгрузка", "Оператор");
     } else if (ready) {
+        if (direct) std::cout << "Заказ больше зоны отгрузки. После подтверждения товар загрузят прямо в транспорт.\n";
         const bool confirmed =
             console_.readInt("Оператор: товар и документы проверены, подтвердить отгрузку? 1 — да, 2 — нет", 1, 2, 1) == 1;
         if (confirmed) {
@@ -876,7 +902,8 @@ void WarehouseFacade::createShipment() {
                 addNotification(orderName + " отгружен по накладной " + note->getNumber(), "Отгрузка", "Менеджер");
             }
         } else {
-            std::cout << "WarehouseFacade::createShipment: отгрузка не подтверждена, товар остаётся в зоне отгрузки.\n";
+            std::cout << "WarehouseFacade::createShipment: отгрузка не подтверждена, "
+                      << (direct ? "товар остаётся на складе.\n" : "товар остаётся в зоне отгрузки.\n");
         }
     }
     note->printInfo();

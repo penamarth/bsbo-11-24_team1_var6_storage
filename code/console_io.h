@@ -3,6 +3,9 @@
 
 class ConsoleIO {
 public:
+    struct EndOfInput {};
+
+    std::string readRequiredLine();
     bool readLine(std::string& line);
     int readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue);
     bool inputClosed() const { return inputClosed_; }

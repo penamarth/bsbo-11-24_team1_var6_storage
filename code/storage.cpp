@@ -126,6 +126,13 @@ double GoodsBatch::getVolume() const {
 
 BatchHolder::BatchHolder(int id, double capacity) : id_(id), capacity_(capacity) {}
 
+BatchHolder::~BatchHolder() {
+    for (const auto& batch : batches_) {
+        batch->location = nullptr;
+        batch->updateStatus();
+    }
+}
+
 bool BatchHolder::isValidVolume(double volume) {
     return volume > 0.0;
 }
@@ -157,6 +164,7 @@ bool BatchHolder::eraseBatch(GoodsBatch* batch) {
         return false;
     }
     batch->location = nullptr;
+    batch->updateStatus();
     batches_.erase(it);
     return true;
 }
@@ -221,8 +229,9 @@ bool StorageCell::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
 }
 
 bool StorageCell::removeBatch(GoodsBatch* batch) {
+    const int batchId = batch ? batch->id : 0;
     if (eraseBatch(batch)) {
-        std::cout << "StorageCell::removeBatch: партия #" << batch->id
+        std::cout << "StorageCell::removeBatch: партия #" << batchId
                   << " убрана из ячейки " << address_ << ".\n";
         return true;
     }
@@ -310,8 +319,9 @@ bool BufferZone::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
 }
 
 bool BufferZone::removeBatch(GoodsBatch* batch) {
+    const int batchId = batch ? batch->id : 0;
     if (eraseBatch(batch)) {
-        std::cout << "BufferZone::removeBatch: партия #" << batch->id
+        std::cout << "BufferZone::removeBatch: партия #" << batchId
                   << " убрана из зоны «" << name_ << "».\n";
         return true;
     }
@@ -415,9 +425,8 @@ bool Warehouse::stage(const std::shared_ptr<GoodsBatch>& batch, int quantity) {
 
     const bool inZone = isShipping(*batch);
     const double unitVolume = batch->getUnitVolume();
-    const bool direct = quantity * unitVolume > shippingCapacity() + kEpsilon;
     const int added = quantity - batch->quantity;
-    if (quantity == 0 || direct) {
+    if (quantity == 0) {
         if (inZone) shipping_->removeBatch(batch.get());
     } else {
         // Для уже размещённой партии место нужно только на добавляемые единицы.
@@ -431,7 +440,17 @@ bool Warehouse::stage(const std::shared_ptr<GoodsBatch>& batch, int quantity) {
     } else if (added < 0) {
         batch->decreaseQuantity(-added, true);
     }
-    return quantity == 0 || direct || inZone || shipping_->placeBatch(batch);
+    return quantity == 0 || inZone || shipping_->placeBatch(batch);
+}
+
+bool Warehouse::needsDirectLoading(double volume) const {
+    return volume > shippingCapacity() + kEpsilon;
+}
+
+bool Warehouse::canStageShipment(double volume, double alreadyStaged) const {
+    const double otherOrders = std::max(0.0, shipping_->getCurrentVolume() - alreadyStaged);
+    if (needsDirectLoading(volume)) return otherOrders <= kEpsilon;
+    return otherOrders + volume <= shippingCapacity() + kEpsilon;
 }
 
 bool Warehouse::removeBatch(GoodsBatch* batch) {

@@ -58,7 +58,9 @@ public:
 
 class BatchHolder {
 public:
-    virtual ~BatchHolder() = default;
+    virtual ~BatchHolder();
+    BatchHolder(const BatchHolder&) = delete;
+    BatchHolder& operator=(const BatchHolder&) = delete;
     virtual bool hasSpace(double volume) const = 0;
     virtual double getAvailableVolume() const = 0;
     virtual bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) = 0;
@@ -177,6 +179,8 @@ public:
     bool placeAt(const std::string& address, const std::shared_ptr<GoodsBatch>& batch);
     bool receive(const std::shared_ptr<GoodsBatch>& batch) { return receiving_->placeBatch(batch); }
     bool stage(const std::shared_ptr<GoodsBatch>& batch, int quantity);
+    bool canStageShipment(double volume, double alreadyStaged) const;
+    bool needsDirectLoading(double volume) const;
     bool isReceiving(const GoodsBatch& batch) const { return batch.location == receiving_.get(); }
     bool isShipping(const GoodsBatch& batch) const { return batch.location == shipping_.get(); }
     std::vector<BatchView> waiting() const;

@@ -20,15 +20,18 @@ bool ConsoleIO::readLine(std::string& line) {
     return true;
 }
 
+std::string ConsoleIO::readRequiredLine() {
+    std::string line;
+    if (!readLine(line)) throw EndOfInput{};
+    return line;
+}
+
 int ConsoleIO::readInt(const std::string& prompt, int minValue, int maxValue, int defaultValue) {
     while (true) {
         std::cout << prompt << " [" << minValue << "…" << maxValue
                   << ", Enter = " << defaultValue << "]: ";
-        std::string line;
-        if (!readLine(line) || line.empty()) {
-            if (inputClosed_) std::cout << "\n";
-            return defaultValue;
-        }
+        const std::string line = readRequiredLine();
+        if (line.empty()) return defaultValue;
 
         std::istringstream input(line);
         int value = 0;
