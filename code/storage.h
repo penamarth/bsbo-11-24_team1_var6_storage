@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-class StorageLocation;
+class StorageNode;
 class StorageCell;
 class Product;
 
@@ -46,9 +46,9 @@ public:
 
 };
 
-class StorageLocation {
+class StorageNode {
 public:
-    virtual ~StorageLocation() = default;
+    virtual ~StorageNode() = default;
     virtual StorageCell* findCell(double volume, bool emptyOnly) = 0;
     virtual void collectCells(std::vector<StorageCell*>& cells) = 0;
     virtual double getAvailableVolume() const = 0;
@@ -56,45 +56,38 @@ public:
 
 };
 
-class BatchHolder {
-public:
-    virtual ~BatchHolder();
+// Внутренний список партий одного физического места.
+class BatchHolder final {
+    friend class GoodsBatch;
+    friend class StorageCell;
+    friend class BufferZone;
+
+    BatchHolder(std::string title, bool cell);
+    ~BatchHolder();
     BatchHolder(const BatchHolder&) = delete;
     BatchHolder& operator=(const BatchHolder&) = delete;
-    virtual bool hasSpace(double volume) const = 0;
-    virtual double getAvailableVolume() const = 0;
-    virtual bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) = 0;
-    virtual bool removeBatch(GoodsBatch* batch) = 0;
-    virtual void inventory() const = 0;
-    virtual std::string getTitle() const = 0;
-
-    BatchHolder(int id, double capacity);
-    // Геттеры ничего не печатают — они нужны для строки состояния меню.
-    int getId() const;
-    double getCapacity() const;
-    double getCurrentVolume() const;   // занятый объём = сумма объёмов партий
-    const std::vector<std::shared_ptr<GoodsBatch>>& getBatches() const;
-
-protected:
-    static bool isValidVolume(double volume);
     bool addBatch(const std::shared_ptr<GoodsBatch>& batch);
     bool eraseBatch(GoodsBatch* batch);
+    double getCurrentVolume() const;
 
-    int id_;
-    double capacity_;
+    std::string title_;
+    bool cell_;
     std::vector<std::shared_ptr<GoodsBatch>> batches_;
 };
 
-class StorageCell final : public BatchHolder, public StorageLocation {
+class StorageCell final : public StorageNode {
 public:
-    StorageCell(int id, std::string address, double capacity);
+    StorageCell(std::string address, double capacity);
 
-    bool hasSpace(double volume) const override;
+    bool hasSpace(double volume) const;
     double getAvailableVolume() const override;
-    bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) override;
-    bool removeBatch(GoodsBatch* batch) override;
+    bool placeBatch(const std::shared_ptr<GoodsBatch>& batch);
+    bool removeBatch(GoodsBatch* batch);
     void inventory() const override;
-    std::string getTitle() const override;
+    bool contains(const GoodsBatch& batch) const { return batch.location == &stock_; }
+    double getCapacity() const { return capacity_; }
+    double getCurrentVolume() const { return stock_.getCurrentVolume(); }
+    const auto& getBatches() const { return stock_.batches_; }
 
     StorageCell* findCell(double volume, bool emptyOnly) override;
     void collectCells(std::vector<StorageCell*>& cells) override { cells.push_back(this); }
@@ -108,47 +101,44 @@ private:
     double freeVolume() const;
 
     std::string address_;
+    double capacity_;
+    BatchHolder stock_;
     double reservedVolume_ = 0.0;
 };
 
-class BufferZone final : public BatchHolder {
+class BufferZone final {
 public:
-    BufferZone(int id, std::string name, double capacity);
+    BufferZone(std::string name, double capacity);
 
-    bool hasSpace(double volume) const override;
-    double getAvailableVolume() const override;
-    bool placeBatch(const std::shared_ptr<GoodsBatch>& batch) override;
-    bool removeBatch(GoodsBatch* batch) override;
-    void inventory() const override;
-    std::string getTitle() const override;
+    bool hasSpace(double volume) const;
+    double getAvailableVolume() const;
+    bool placeBatch(const std::shared_ptr<GoodsBatch>& batch);
+    bool removeBatch(GoodsBatch* batch);
+    void inventory() const;
+    bool contains(const GoodsBatch& batch) const { return batch.location == &stock_; }
+    double getCapacity() const { return capacity_; }
+    double getCurrentVolume() const { return stock_.getCurrentVolume(); }
+    const auto& getBatches() const { return stock_.batches_; }
 
     const std::string& getName() const;
 
 private:
     std::string name_;
+    double capacity_;
+    BatchHolder stock_;
 };
 
-class LocationGroup : public StorageLocation {
+class LocationGroup final : public StorageNode {
 public:
     explicit LocationGroup(std::string title);
-    void addLocation(std::unique_ptr<StorageLocation> location);
+    void addLocation(std::unique_ptr<StorageNode> location);
     StorageCell* findCell(double volume, bool emptyOnly) override;
     void collectCells(std::vector<StorageCell*>& cells) override;
     double getAvailableVolume() const override;
     void inventory() const override;
 private:
     std::string title_;
-    std::vector<std::unique_ptr<StorageLocation>> children_;
-};
-
-class Shelf final : public LocationGroup {
-public:
-    explicit Shelf(const std::string& number) : LocationGroup("полка " + number) {}
-};
-
-class StorageCabinet final : public LocationGroup {
-public:
-    explicit StorageCabinet(const std::string& number) : LocationGroup("шкаф " + number) {}
+    std::vector<std::unique_ptr<StorageNode>> children_;
 };
 
 struct BatchView {
@@ -181,8 +171,8 @@ public:
     bool stage(const std::shared_ptr<GoodsBatch>& batch, int quantity);
     bool canStageShipment(double volume, double alreadyStaged) const;
     bool needsDirectLoading(double volume) const;
-    bool isReceiving(const GoodsBatch& batch) const { return batch.location == receiving_.get(); }
-    bool isShipping(const GoodsBatch& batch) const { return batch.location == shipping_.get(); }
+    bool isReceiving(const GoodsBatch& batch) const { return receiving_->contains(batch); }
+    bool isShipping(const GoodsBatch& batch) const { return shipping_->contains(batch); }
     std::vector<BatchView> waiting() const;
     bool putAway(int id, const std::string& address, int quantity, int newId);
     auto stagedCount() const { return shipping_->getBatches().size(); }

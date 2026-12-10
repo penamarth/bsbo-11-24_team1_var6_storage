@@ -28,6 +28,7 @@ void ConsoleMenu::printMenu() const {
     if (expected > 0) std::cout << "   (ожидается поставок: " << expected << ")";
     std::cout << "\n 3. Размещение товара";
     if (waiting > 0) std::cout << "   (ждут размещения: " << waiting << ")";
+    if (branch_.waitingCount() > 0) std::cout << "   (в филиале: " << branch_.waitingCount() << ")";
     std::cout << "\n 4. Создание и комплектация заказа";
     if (picking > 0) std::cout << "   (не собрано заказов: " << picking << ")";
     std::cout << "\n 5. Инвентаризация";
@@ -67,7 +68,7 @@ void ConsoleMenu::runMenu() {
             switch (choice) {
                 case 1: system_.showWarehouseStructure(); break;
                 case 2: deliveryMenu(); break;
-                case 3: system_.placeGoods(); break;
+                case 3: placementMenu(); break;
                 case 4: orderMenu(); break;
                 case 5: system_.startStocktake(); break;
                 case 6: system_.createShipment(); break;
@@ -101,6 +102,17 @@ void ConsoleMenu::deliveryMenu() {
     else if (choice == 2) system_.receiveDelivery();
     else if (choice == 3) system_.checkDeliveryDates();
     else system_.cancelDelivery();
+}
+
+void ConsoleMenu::placementMenu() {
+    if (branch_.waitingCount() == 0) {
+        system_.placeGoods();
+        return;
+    }
+    const int choice = console_.readInt("Где разместить товар? 1 — центральный склад, 2 — филиал",
+                                       1, 2, system_.waitingCount() == 0 ? 2 : 1);
+    (choice == 2 ? branch_ : system_).placeGoods();
+    if (choice == 2) branch_.showWarehouseStructure();
 }
 
 void ConsoleMenu::orderMenu() {

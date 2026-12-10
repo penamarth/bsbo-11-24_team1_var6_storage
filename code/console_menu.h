@@ -13,6 +13,7 @@ private:
     int readMenuChoice();
     void deliveryMenu();
     void orderMenu();
+    void placementMenu();
     void transferMenu();
     ConsoleIO& console_;
     WarehouseFacade& system_;

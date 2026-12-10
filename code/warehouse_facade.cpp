@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <utility>
 
@@ -705,6 +706,8 @@ void WarehouseFacade::startStocktake() {
     }
     for (auto* item : missing) item->excludeMissingBatch();
 
+    struct Correction { const CheckLine* line; StocktakeItem* item; };
+    std::vector<Correction> corrections;
     for (const auto& line : lines) {
         StocktakeItem* item = line.item;
         if (!item) {
@@ -719,17 +722,39 @@ void WarehouseFacade::startStocktake() {
             continue;
         }
         item->setActualQuantity(line.actual);
-        if (item->calculateDifference() == 0) continue;
+        if (item->calculateDifference() != 0) corrections.push_back({&line, item});
+    }
 
-        if (!warehouse_->reconcile(line.address, line.batch.id, line.actual)) {
+    const auto apply = [&](const Correction& correction, bool fits) {
+        const auto& line = *correction.line;
+        auto* item = correction.item;
+        if (!fits || !warehouse_->reconcile(line.address, line.batch.id, line.actual)) {
             addNotification(item->createNotification(nextId_++));
             item->markForRecheck();
             std::cout << "Излишек превышает вместимость: нужен повторный пересчёт.\n";
-            continue;
+            return;
         }
         addNotification(item->createNotification(nextId_++));
         std::cout << "WarehouseFacade::startStocktake: " << line.address << " — "
                   << (item->getDifference() < 0 ? "недостача списана" : "излишек оприходован") << ".\n";
+    };
+
+    // Недостачи освобождают место. Затем весь излишек по адресу проверяется одной суммой,
+    // чтобы порядок строк не решал, какой партии достанется свободный объём.
+    std::map<std::string, double> excessByCell;
+    for (const auto& correction : corrections) {
+        const auto& line = *correction.line;
+        const int difference = correction.item->getDifference();
+        if (difference < 0) apply(correction, true);
+        else excessByCell[line.address] += difference * line.batch.product->getUnitVolume();
+    }
+    std::map<std::string, bool> fitsByCell;
+    for (const auto& cell : warehouse_->cells()) {
+        const auto excess = excessByCell.find(cell.address);
+        if (excess != excessByCell.end()) fitsByCell[cell.address] = excess->second <= cell.freeVolume() + 0.0001;
+    }
+    for (const auto& correction : corrections) {
+        if (correction.item->getDifference() > 0) apply(correction, fitsByCell[correction.line->address]);
     }
 
     const auto& items = session->getItems();

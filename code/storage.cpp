@@ -94,7 +94,7 @@ void GoodsBatch::updateStatus() {
         status = BatchStatus::Depleted;
     } else if (reservedQuantity > 0) {
         status = BatchStatus::Reserved;
-    } else if (dynamic_cast<StorageCell*>(location) != nullptr) {
+    } else if (location && location->cell_) {
         status = BatchStatus::Stored;
     } else {
         status = BatchStatus::Received;   // ещё не размещена в ячейке
@@ -122,19 +122,15 @@ double GoodsBatch::getVolume() const {
     return getUnitVolume() * quantity;
 }
 
-// StorageLocation
+// BatchHolder
 
-BatchHolder::BatchHolder(int id, double capacity) : id_(id), capacity_(capacity) {}
+BatchHolder::BatchHolder(std::string title, bool cell) : title_(std::move(title)), cell_(cell) {}
 
 BatchHolder::~BatchHolder() {
     for (const auto& batch : batches_) {
         batch->location = nullptr;
         batch->updateStatus();
     }
-}
-
-bool BatchHolder::isValidVolume(double volume) {
-    return volume > 0.0;
 }
 
 bool BatchHolder::addBatch(const std::shared_ptr<GoodsBatch>& batch) {
@@ -145,7 +141,7 @@ bool BatchHolder::addBatch(const std::shared_ptr<GoodsBatch>& batch) {
         return false;
     }
     if (moved->location != nullptr) {
-        moved->location->removeBatch(moved.get());
+        moved->location->eraseBatch(moved.get());
     }
     moved->location = this;
     batches_.push_back(moved);
@@ -169,10 +165,6 @@ bool BatchHolder::eraseBatch(GoodsBatch* batch) {
     return true;
 }
 
-int BatchHolder::getId() const { return id_; }
-double BatchHolder::getCapacity() const { return capacity_; }
-const std::vector<std::shared_ptr<GoodsBatch>>& BatchHolder::getBatches() const { return batches_; }
-
 double BatchHolder::getCurrentVolume() const {
     double total = 0.0;
     for (const auto& batch : batches_) total += batch->getVolume();
@@ -181,8 +173,8 @@ double BatchHolder::getCurrentVolume() const {
 
 // StorageCell
 
-StorageCell::StorageCell(int id, std::string address, double capacity)
-    : BatchHolder(id, capacity), address_(std::move(address)) {
+StorageCell::StorageCell(std::string address, double capacity)
+    : address_(std::move(address)), capacity_(capacity), stock_("ячейка " + address_, true) {
     std::cout << "StorageCell::StorageCell: ячейка " << address_ << " создана.\n";
 }
 
@@ -192,7 +184,7 @@ double StorageCell::freeVolume() const {
 }
 
 bool StorageCell::hasSpace(double volume) const {
-    const bool result = isValidVolume(volume) && freeVolume() + kEpsilon >= volume;
+    const bool result = (volume > 0.0) && freeVolume() + kEpsilon >= volume;
     std::cout << "StorageCell::hasSpace: ячейка " << address_ << ", свободно ";
     printVolume(freeVolume());
     std::cout << " м³, нужно ";
@@ -210,11 +202,11 @@ double StorageCell::getAvailableVolume() const {
 }
 
 bool StorageCell::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
-    if (!batch || !isValidVolume(batch->getVolume())) {
+    if (!batch || batch->getVolume() <= 0.0) {
         std::cout << "StorageCell::placeBatch: некорректная партия.\n";
         return false;
     }
-    if (batch->location == this) {
+    if (contains(*batch)) {
         std::cout << "StorageCell::placeBatch: партия #" << batch->id << " уже в ячейке " << address_ << ".\n";
         return true;
     }
@@ -223,14 +215,14 @@ bool StorageCell::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
         return false;
     }
     const int batchId = batch->id;
-    addBatch(batch);
+    stock_.addBatch(batch);
     std::cout << "StorageCell::placeBatch: партия #" << batchId << " размещена в ячейке " << address_ << ".\n";
     return true;
 }
 
 bool StorageCell::removeBatch(GoodsBatch* batch) {
     const int batchId = batch ? batch->id : 0;
-    if (eraseBatch(batch)) {
+    if (stock_.eraseBatch(batch)) {
         std::cout << "StorageCell::removeBatch: партия #" << batchId
                   << " убрана из ячейки " << address_ << ".\n";
         return true;
@@ -246,12 +238,8 @@ void StorageCell::inventory() const {
     printVolume(capacity_);
     std::cout << " м³ | резерв ";
     printVolume(reservedVolume_);
-    std::cout << " м³ | партий " << batches_.size() << ".\n";
-    for (const auto& batch : batches_) batch->printInfo("        ");
-}
-
-std::string StorageCell::getTitle() const {
-    return "ячейка " + address_;
+    std::cout << " м³ | партий " << getBatches().size() << ".\n";
+    for (const auto& batch : getBatches()) batch->printInfo("        ");
 }
 
 bool StorageCell::reserveSpace(double volume) {
@@ -279,13 +267,13 @@ double StorageCell::getReservedVolume() const { return reservedVolume_; }
 
 // BufferZone
 
-BufferZone::BufferZone(int id, std::string name, double capacity)
-    : BatchHolder(id, capacity), name_(std::move(name)) {
+BufferZone::BufferZone(std::string name, double capacity)
+    : name_(std::move(name)), capacity_(capacity), stock_("зона «" + name_ + "»", false) {
     std::cout << "BufferZone::BufferZone: зона «" << name_ << "» создана.\n";
 }
 
 bool BufferZone::hasSpace(double volume) const {
-    const bool result = isValidVolume(volume) && capacity_ - getCurrentVolume() + kEpsilon >= volume;
+    const bool result = (volume > 0.0) && capacity_ - getCurrentVolume() + kEpsilon >= volume;
     std::cout << "BufferZone::hasSpace: зона «" << name_ << "» — "
               << (result ? "места достаточно" : "места не хватает") << ".\n";
     return result;
@@ -305,7 +293,7 @@ bool BufferZone::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
         std::cout << "BufferZone::placeBatch: пустую партию разместить нельзя.\n";
         return false;
     }
-    if (batch->location == this) {
+    if (contains(*batch)) {
         return true;
     }
     if (!hasSpace(batch->getVolume())) {
@@ -313,14 +301,14 @@ bool BufferZone::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
         return false;
     }
     const int batchId = batch->id;
-    addBatch(batch);
+    stock_.addBatch(batch);
     std::cout << "BufferZone::placeBatch: партия #" << batchId << " размещена в зоне «" << name_ << "».\n";
     return true;
 }
 
 bool BufferZone::removeBatch(GoodsBatch* batch) {
     const int batchId = batch ? batch->id : 0;
-    if (eraseBatch(batch)) {
+    if (stock_.eraseBatch(batch)) {
         std::cout << "BufferZone::removeBatch: партия #" << batchId
                   << " убрана из зоны «" << name_ << "».\n";
         return true;
@@ -334,24 +322,20 @@ void BufferZone::inventory() const {
     printVolume(getCurrentVolume());
     std::cout << " из ";
     printVolume(capacity_);
-    std::cout << " м³ | партий " << batches_.size() << ".\n";
-    for (const auto& batch : batches_) batch->printInfo("    ");
-}
-
-std::string BufferZone::getTitle() const {
-    return "зона «" + name_ + "»";
+    std::cout << " м³ | партий " << getBatches().size() << ".\n";
+    for (const auto& batch : getBatches()) batch->printInfo("    ");
 }
 
 const std::string& BufferZone::getName() const { return name_; }
 
 StorageCell* StorageCell::findCell(double volume, bool emptyOnly) {
     std::cout << "StorageCell::findCell [" << address_ << "]: вызван.\n";
-    if (emptyOnly && (!batches_.empty() || reservedVolume_ > kEpsilon)) return nullptr;
+    if (emptyOnly && (!getBatches().empty() || reservedVolume_ > kEpsilon)) return nullptr;
     return hasSpace(volume) ? this : nullptr;
 }
 
 LocationGroup::LocationGroup(std::string title) : title_(std::move(title)) {}
-void LocationGroup::addLocation(std::unique_ptr<StorageLocation> location) {
+void LocationGroup::addLocation(std::unique_ptr<StorageNode> location) {
     if (location) children_.push_back(std::move(location));
 }
 StorageCell* LocationGroup::findCell(double volume, bool emptyOnly) {
@@ -379,30 +363,29 @@ void LocationGroup::inventory() const {
 Warehouse::Warehouse(int id, std::string name, std::string address)
     : id_(id), name_(std::move(name)), address_(std::move(address)) {
     std::cout << "Warehouse::Warehouse: склад «" << name_ << "» создан.\n";
-    int nextLocationId = 100;
     // Шкаф A: две полки по две ячейки.
-    auto cabinetA = std::make_unique<StorageCabinet>("A");
+    auto cabinetA = std::make_unique<LocationGroup>("шкаф A");
     for (int shelfNumber = 1; shelfNumber <= 2; ++shelfNumber) {
         const std::string shelfName = "A-" + std::to_string(shelfNumber);
-        auto shelf = std::make_unique<Shelf>(shelfName);
+        auto shelf = std::make_unique<LocationGroup>("полка " + shelfName);
         for (int cellNumber = 1; cellNumber <= 2; ++cellNumber) {
             shelf->addLocation(std::make_unique<StorageCell>(
-                nextLocationId++, shelfName + "-" + std::to_string(cellNumber), 0.15));
+                shelfName + "-" + std::to_string(cellNumber), 0.15));
         }
         cabinetA->addLocation(std::move(shelf));
     }
     layout_->addLocation(std::move(cabinetA));
 
     // Шкаф B: одна полка с двумя большими ячейками.
-    auto cabinetB = std::make_unique<StorageCabinet>("B");
-    auto shelfB = std::make_unique<Shelf>("B-1");
-    shelfB->addLocation(std::make_unique<StorageCell>(nextLocationId++, "B-1-1", 0.30));
-    shelfB->addLocation(std::make_unique<StorageCell>(nextLocationId++, "B-1-2", 0.30));
+    auto cabinetB = std::make_unique<LocationGroup>("шкаф B");
+    auto shelfB = std::make_unique<LocationGroup>("полка B-1");
+    shelfB->addLocation(std::make_unique<StorageCell>("B-1-1", 0.30));
+    shelfB->addLocation(std::make_unique<StorageCell>("B-1-2", 0.30));
     cabinetB->addLocation(std::move(shelfB));
     layout_->addLocation(std::move(cabinetB));
 
-    receiving_ = std::make_unique<BufferZone>(4, "Зона приёмки", 8.0);
-    shipping_ = std::make_unique<BufferZone>(5, "Зона отгрузки", 4.0);
+    receiving_ = std::make_unique<BufferZone>("Зона приёмки", 8.0);
+    shipping_ = std::make_unique<BufferZone>("Зона отгрузки", 4.0);
 }
 
 
@@ -458,7 +441,7 @@ bool Warehouse::removeBatch(GoodsBatch* batch) {
     if (isReceiving(*batch)) return receiving_->removeBatch(batch);
     if (isShipping(*batch)) return shipping_->removeBatch(batch);
     for (auto* cell : getAllCells())
-        if (batch->location == cell) return cell->removeBatch(batch);
+        if (cell->contains(*batch)) return cell->removeBatch(batch);
     return false;
 }
 
@@ -587,4 +570,4 @@ bool Warehouse::pick(int batchId, int quantity) {
     return false;
 }
 
-std::string GoodsBatch::locationTitle() const { return location ? location->getTitle() : ""; }
+std::string GoodsBatch::locationTitle() const { return location ? location->title_ : ""; }
