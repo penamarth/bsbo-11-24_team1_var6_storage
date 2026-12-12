@@ -1,5 +1,7 @@
-#include "warehouse_facade.h"
+#include "stock/warehouse_facade.h"
 #include "console_menu.h"
+#include "fulfillment/fulfillment_facade.h"
+#include "transfers/transfer_facade.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -24,8 +26,9 @@ int main() {
     ConsoleIO console;
     WarehouseFacade system(console, catalog, 1, "Центральный склад", "ул. Складская, 1", true);
     WarehouseFacade branch(console, catalog, 2, "Филиал", "ул. Складская, 2");
-    TransferFacade transfers;
-    ConsoleMenu menu(console, system, branch, transfers);
+    FulfillmentFacade fulfillment(console, catalog, system);
+    TransferFacade transfers(system, branch);
+    ConsoleMenu menu(console, system, branch, fulfillment, transfers);
     menu.runMenu();
     return 0;
 }

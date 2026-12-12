@@ -1,5 +1,7 @@
 #pragma once
-#include "warehouse_entities.h"
+#include "catalog_types.h"
+#include <memory>
+#include <vector>
 
 class ProductCatalog {
 public:

@@ -1,5 +1,7 @@
 #include "console_menu.h"
-#include "warehouse_facade.h"
+#include "stock/warehouse_facade.h"
+#include "fulfillment/fulfillment_facade.h"
+#include "transfers/transfer_facade.h"
 #include <iostream>
 
 namespace {
@@ -19,9 +21,9 @@ void ConsoleMenu::printMenu() const {
 
     const std::size_t expected = system_.expectedCount();
     const std::size_t waiting = system_.waitingCount();
-    const std::size_t picking = system_.orderCount(true);
-    const std::size_t ready = system_.orderCount(false);
-    const int unread = system_.countUnreadNotifications();
+    const std::size_t picking = fulfillment_.orderCount(true);
+    const std::size_t ready = fulfillment_.orderCount(false);
+    const int unread = system_.countUnreadNotifications() + fulfillment_.unreadCount();
 
     std::cout << " 1. Показать структуру склада\n";
     std::cout << " 2. Подготовка и приёмка товара";
@@ -36,7 +38,8 @@ void ConsoleMenu::printMenu() const {
     if (ready > 0) std::cout << "   (готово заказов: " << ready << ")";
     std::cout << "\n 7. Показать уведомления";
     if (unread > 0) std::cout << "   (новых: " << unread << ")";
-    std::cout << "\n 8. Выход\n 9. Переместить товар в филиал\n";
+    std::cout << "\n 8. Выход\n 9. Перемещения между складами (в пути: " << transfers_.inTransitCount()
+              << ")\n 0. Выбрать правило поиска ячейки центрального склада\n";
     std::cout << kThinLine << "\n";
 
     if (!menuMessage_.empty()) {
@@ -45,17 +48,17 @@ void ConsoleMenu::printMenu() const {
 }
 
 int ConsoleMenu::readMenuChoice() {
-    std::cout << "Введите номер пункта (1–9) и нажмите Enter: ";
+    std::cout << "Введите номер пункта (0–9) и нажмите Enter: ";
     std::string line;
     if (!console_.readLine(line)) {
         return 8;
     }
-    if (line.size() == 1 && line[0] >= '1' && line[0] <= '9') {
+    if (line.size() == 1 && line[0] >= '0' && line[0] <= '9') {
         return line[0] - '0';
     }
-    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 1 до 9."
-                                : "Пункта «" + line + "» нет. Выберите пункт от 1 до 9.";
-    return 0;
+    menuMessage_ = line.empty() ? "Вы ничего не ввели. Выберите пункт от 0 до 9."
+                                : "Пункта «" + line + "» нет. Выберите пункт от 0 до 9.";
+    return -1;
 }
 
 void ConsoleMenu::runMenu() {
@@ -66,13 +69,24 @@ void ConsoleMenu::runMenu() {
 
         try {
             switch (choice) {
-                case 1: system_.showWarehouseStructure(); break;
+                case 0: system_.setBestFit(console_.readInt(
+                    "Правило: 1 — сначала пустая ячейка, 2 — минимальный остаток места", 1, 2, 1) == 2); break;
+                case 1: system_.showWarehouseStructure(); fulfillment_.printPicked(); break;
                 case 2: deliveryMenu(); break;
                 case 3: placementMenu(); break;
                 case 4: orderMenu(); break;
                 case 5: system_.startStocktake(); break;
-                case 6: system_.createShipment(); break;
-                case 7: system_.showNotifications(); break;
+                case 6: fulfillment_.createShipment(); break;
+                case 7:
+                    console_.printScenarioTitle("7. Уведомления");
+                    if (!system_.hasNotifications() && !fulfillment_.hasNotifications()) {
+                        std::cout << "Уведомлений пока нет.\n";
+                    } else {
+                        std::cout << "* — новое уведомление\n\n";
+                        system_.printNotifications();
+                        fulfillment_.printNotifications();
+                    }
+                    break;
                 case 9: transferMenu(); break;
                 case 8:
                     std::cout << "\nРабота завершена. До свидания!\n";
@@ -118,9 +132,9 @@ void ConsoleMenu::placementMenu() {
 void ConsoleMenu::orderMenu() {
     console_.printScenarioTitle("4. Создание и комплектация заказа");
 
-    auto open = system_.openOrders();
+    auto open = fulfillment_.openOrders();
     if (open.empty()) {
-        system_.createOrder();
+        fulfillment_.createOrder();
         return;
     }
     std::cout << "  1. Создать новый заказ\n";
@@ -129,7 +143,7 @@ void ConsoleMenu::orderMenu() {
     const int choice = console_.readInt("Что делаем", 1, static_cast<int>(open.size()) + 1, 1);
     if (choice == 1) {
         std::cout << "\n";
-        system_.createOrder();
+        fulfillment_.createOrder();
         return;
     }
 
@@ -143,21 +157,47 @@ void ConsoleMenu::orderMenu() {
     }
     std::cout << "\n";
     if (cancel) {
-        system_.continueOrder(order.id, true);
+        fulfillment_.continueOrder(order.id, true);
         return;
     }
-    system_.continueOrder(order.id, false);
+    fulfillment_.continueOrder(order.id, false);
 }
 
 void ConsoleMenu::transferMenu() {
-    std::cout << "Артикул для передачи в филиал (Enter = MLK-001): ";
-    std::string sku = console_.readRequiredLine();
-    if (sku.empty()) sku = "MLK-001";
-    int quantity = console_.readInt("Количество", 1, 1000, 1);
-    if (transfers_.transfer(system_, branch_, sku, quantity)) {
-        std::cout << "Передано в зону приёмки филиала: " << sku << ", " << quantity << " шт.\n";
-        branch_.showWarehouseStructure();
-    } else {
-        std::cout << "Передача отклонена. Проверьте артикул, остаток и место в зоне приёмки филиала.\n";
+    console_.printScenarioTitle("9. Перемещения между складами");
+    const auto print = [](const Transfer& entry) {
+        const auto name = [](int id) { return id == 0 ? "Центральный склад" : "Филиал"; };
+        const char* status = entry.status == Transfer::Status::InTransit ? "в пути"
+                           : entry.status == Transfer::Status::Received ? "принят" : "отклонён";
+        std::cout << "Груз #" << entry.id << ": " << name(entry.source) << " → " << name(entry.destination)
+                  << ", " << entry.sku << ", " << entry.quantity << " шт. — " << status;
+        if (!entry.problem.empty()) std::cout << " (" << entry.problem << ")";
+        std::cout << ".\n";
+    };
+    std::cout << "  1. Отправить груз\n  2. Принять груз\n  3. Посмотреть историю\n";
+    const int action = console_.readInt("Действие", 1, 3, 1);
+    if (action == 1) {
+        const int from = console_.readInt("Отправитель: 1 — центральный склад, 2 — филиал", 1, 2, 1) - 1;
+        std::cout << "Артикул (Enter = MLK-001): ";
+        auto sku = console_.readRequiredLine();
+        if (sku.empty()) sku = "MLK-001";
+        const int quantity = console_.readInt("Количество", 1, 1000, 1);
+        print(transfers_.send(from, 1 - from, sku, quantity));
+        return;
+    }
+    const auto& history = transfers_.history();
+    if (history.empty()) {
+        std::cout << "Перемещений пока нет.\n";
+        return;
+    }
+    for (const auto& entry : history) print(entry);
+    if (action == 2) {
+        int defaultId = history.back().id;
+        for (const auto& entry : history) {
+            if (entry.status == Transfer::Status::InTransit) { defaultId = entry.id; break; }
+        }
+        const int id = console_.readInt("Номер груза", 1, static_cast<int>(history.size()), defaultId);
+        const auto entry = transfers_.receive(id);
+        if (entry) print(*entry);
     }
 }

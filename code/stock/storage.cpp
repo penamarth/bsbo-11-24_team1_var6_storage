@@ -2,8 +2,10 @@
 #include <stdexcept>
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <utility>
 
 namespace {
@@ -358,43 +360,105 @@ void LocationGroup::inventory() const {
     for (const auto& child : children_) child->inventory();
 }
 
-// Warehouse
+// Выбор ячейки
 
-Warehouse::Warehouse(int id, std::string name, std::string address)
-    : id_(id), name_(std::move(name)), address_(std::move(address)) {
-    std::cout << "Warehouse::Warehouse: склад «" << name_ << "» создан.\n";
-    // Шкаф A: две полки по две ячейки.
-    auto cabinetA = std::make_unique<LocationGroup>("шкаф A");
-    for (int shelfNumber = 1; shelfNumber <= 2; ++shelfNumber) {
-        const std::string shelfName = "A-" + std::to_string(shelfNumber);
-        auto shelf = std::make_unique<LocationGroup>("полка " + shelfName);
-        for (int cellNumber = 1; cellNumber <= 2; ++cellNumber) {
-            shelf->addLocation(std::make_unique<StorageCell>(
-                shelfName + "-" + std::to_string(cellNumber), 0.15));
-        }
-        cabinetA->addLocation(std::move(shelf));
-    }
-    layout_->addLocation(std::move(cabinetA));
-
-    // Шкаф B: одна полка с двумя большими ячейками.
-    auto cabinetB = std::make_unique<LocationGroup>("шкаф B");
-    auto shelfB = std::make_unique<LocationGroup>("полка B-1");
-    shelfB->addLocation(std::make_unique<StorageCell>("B-1-1", 0.30));
-    shelfB->addLocation(std::make_unique<StorageCell>("B-1-2", 0.30));
-    cabinetB->addLocation(std::move(shelfB));
-    layout_->addLocation(std::move(cabinetB));
-
-    receiving_ = std::make_unique<BufferZone>("Зона приёмки", 8.0);
-    shipping_ = std::make_unique<BufferZone>("Зона отгрузки", 4.0);
+StorageCell* EmptyFirst::select(StorageNode& layout, double volume) const {
+    std::cout << "EmptyFirst::select: сначала пустая ячейка.\n";
+    if (auto* cell = layout.findCell(volume, true)) return cell;
+    return layout.findCell(volume, false);
 }
 
+StorageCell* BestFit::select(StorageNode& layout, double volume) const {
+    std::cout << "BestFit::select: выбираем ячейку с наименьшим остатком места.\n";
+    std::vector<StorageCell*> cells;
+    layout.collectCells(cells);
+    StorageCell* best = nullptr;
+    double bestFree = 0.0;
+    for (auto* cell : cells) {
+        if (!cell->hasSpace(volume)) continue;
+        const double free = cell->getCapacity() - cell->getCurrentVolume() - cell->getReservedVolume();
+        if (!best || free + kEpsilon < bestFree) {
+            best = cell;
+            bestFree = free;
+        }
+    }
+    return best;
+}
+
+// WarehouseBuilder
+
+WarehouseBuilder& WarehouseBuilder::addShelf(const std::string& cabinet, const std::string& shelf,
+                                             const std::vector<double>& capacities) {
+    const auto validSegment = [](const std::string& value) { return !value.empty() && value.find('-') == std::string::npos; };
+    if (!validSegment(cabinet) || !validSegment(shelf) || capacities.empty() ||
+        std::any_of(capacities.begin(), capacities.end(), [](double v) { return !std::isfinite(v) || v <= 0; }))
+        throw std::invalid_argument("Некорректная полка или вместимость ячейки");
+    for (const auto& spec : shelves_) {
+        if (spec.cabinet == cabinet && spec.shelf == shelf)
+            throw std::invalid_argument("Адрес полки уже существует");
+    }
+    shelves_.push_back({cabinet, shelf, capacities});
+    return *this;
+}
+
+WarehouseBuilder& WarehouseBuilder::setBuffers(double receiving, double shipping) {
+    if (!std::isfinite(receiving) || !std::isfinite(shipping) || receiving <= 0 || shipping <= 0)
+        throw std::invalid_argument("Некорректная вместимость буферных зон");
+    receiving_ = receiving;
+    shipping_ = shipping;
+    return *this;
+}
+
+std::unique_ptr<Warehouse> WarehouseBuilder::build(int id, std::string name, std::string address) && {
+    if (shelves_.empty() || receiving_ <= 0 || shipping_ <= 0)
+        throw std::logic_error("Для склада нужны ячейки и две буферные зоны");
+    std::cout << "WarehouseBuilder::build: собираем дерево ячеек и две буферные зоны.\n";
+    auto layout = std::make_unique<LocationGroup>("склад");
+    std::vector<std::pair<std::string, StorageCabinet*>> cabinets;
+    for (const auto& spec : shelves_) {
+        auto found = std::find_if(cabinets.begin(), cabinets.end(), [&](const auto& c) { return c.first == spec.cabinet; });
+        if (found == cabinets.end()) {
+            auto cabinet = std::make_unique<StorageCabinet>(spec.cabinet);
+            cabinets.emplace_back(spec.cabinet, cabinet.get());
+            layout->addLocation(std::move(cabinet));
+            found = std::prev(cabinets.end());
+        }
+        auto prefix = spec.cabinet + "-" + spec.shelf;
+        auto shelf = std::make_unique<Shelf>(prefix);
+        for (std::size_t i = 0; i < spec.capacities.size(); ++i)
+            shelf->addLocation(std::make_unique<StorageCell>(prefix + "-" + std::to_string(i + 1), spec.capacities[i]));
+        found->second->addLocation(std::move(shelf));
+    }
+    auto receiving = std::make_unique<BufferZone>("Зона приёмки", receiving_);
+    auto shipping = std::make_unique<BufferZone>("Зона отгрузки", shipping_);
+    return std::unique_ptr<Warehouse>(new Warehouse(id, std::move(name), std::move(address),
+                                                   std::move(layout), std::move(receiving), std::move(shipping)));
+}
+
+std::unique_ptr<Warehouse> WarehouseBuilder::standard(int id, std::string name, std::string address) {
+    WarehouseBuilder builder;
+    builder.addShelf("A", "1", {0.15, 0.15})
+           .addShelf("A", "2", {0.15, 0.15})
+           .addShelf("B", "1", {0.30, 0.30})
+           .setBuffers(8.0, 4.0);
+    return std::move(builder).build(id, std::move(name), std::move(address));
+}
+
+Warehouse::Warehouse(int id, std::string name, std::string address, std::unique_ptr<LocationGroup> layout,
+                     std::unique_ptr<BufferZone> receiving, std::unique_ptr<BufferZone> shipping)
+    : id_(id), name_(std::move(name)), address_(std::move(address)), layout_(std::move(layout)),
+      receiving_(std::move(receiving)), shipping_(std::move(shipping)) {
+    std::cout << "Warehouse::Warehouse: склад «" << name_ << "» создан.\n";
+}
+
+void Warehouse::setCellSelection(std::unique_ptr<CellSelectionStrategy> strategy) {
+    if (!strategy) throw std::invalid_argument("Нужна стратегия выбора ячейки");
+    selection_ = std::move(strategy);
+}
 
 StorageCell* Warehouse::findFreeCell(double volume) const {
     std::cout << "Warehouse::findFreeCell: вызван.\n";
-    for (bool emptyOnly : {true, false}) {
-        if (auto* cell = layout_->findCell(volume, emptyOnly)) return cell;
-    }
-    return nullptr;
+    return selection_->select(*layout_, volume);
 }
 
 bool Warehouse::placeBatch(const std::shared_ptr<GoodsBatch>& batch) {
